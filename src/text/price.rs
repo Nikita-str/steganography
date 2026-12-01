@@ -375,6 +375,10 @@ mod tests {
         fn r8(&mut self) -> u8 {
             self.u8_res.pop().unwrap()
         }
+
+        fn r32(&mut self) -> u32 {
+            unimplemented!()
+        }
     
         fn r64(&mut self) -> u64 {
             unimplemented!()

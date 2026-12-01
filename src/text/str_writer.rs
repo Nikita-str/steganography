@@ -90,6 +90,15 @@ pub trait WriteExt {
     }
 }
 
+
+pub trait HiderByteWriter {
+    /// Can return some zeros on the end of `u64` on EOF
+    /// 
+    /// `max_s3` is escluded
+    #[must_use]
+    fn write_s3_bytes(&mut self, max_s3: u64, s3: u64) -> std::io::Result<()>;
+}
+
 impl<W: std::io::Write> WriteExt for W {
     fn write_char(&mut self, ch: char) -> Result<()> {
         let len = ch.len_utf8();

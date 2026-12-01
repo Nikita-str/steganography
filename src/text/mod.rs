@@ -14,6 +14,7 @@ pub mod num;
 pub mod time;
 pub mod price;
 pub mod txt_enum;
+pub mod txt_unique_set;
 // TODO: mail (especially temp mails -- the existence of a mail in tmp-mail domains is stored for a short time)
 
 pub mod str_writer;

@@ -311,6 +311,10 @@ mod tests {
         fn r8(&mut self) -> u8 {
             0xFF
         }
+
+        fn r32(&mut self) -> u32 {
+            0xFFFF_FFFF
+        }
     
         fn r64(&mut self) -> u64 {
             0xFFFF_FFFF_FFFF_FFFF

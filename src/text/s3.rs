@@ -6,11 +6,27 @@
 use rand::{Rng, RngCore};
 use std::io::Read as ReadIO;
 use std::io::Write as WriteIO;
+use crate::text::str_reader::HiderByteReader;
 use crate::text::str_reader::ReadWraper;
 use crate::text::str_reader::StrReadWraper;
 use crate::text::str_writer::WriteExt;
 
 pub trait S3WriterInfo {
+    /// For big and random sized writes 
+    /// # Returns
+    /// u32: how many bits we will write?
+    /// `s3_once` (must be cleared before call): the max writen value
+    fn s3_long_pair_once(&self, s3_once: &mut Vec<u64>, _rnd: &mut dyn RngMinimal) -> u32 {
+        let (bits, s3_once_u64) = self.bits_s3_pair_once();
+        s3_once.push(s3_once_u64);
+        bits as u32
+    }
+
+    /// Returns the result of `(bits_once(), s3_once())` 
+    fn bits_s3_pair_once(&self) -> (u8, u64) {
+        (self.bits_once(), self.s3_once())
+    }
+
     /// How many bits are needed to write once?
     fn bits_once(&self) -> u8;
 
@@ -87,6 +103,7 @@ impl<W, Rng, Err, T: S3Writer<W, Error = Err>> S3WriterRand<W, Rng> for S3Writer
 
 pub trait RngMinimal {
     fn r8(&mut self) -> u8;
+    fn r32(&mut self) -> u32;
     fn r64(&mut self) -> u64;
 
     fn r8_range(&mut self, range: std::ops::RangeInclusive<u8>) -> u8;    
@@ -101,6 +118,10 @@ pub trait RngMinimal {
 impl RngMinimal for rand::rngs::ThreadRng {
     fn r8(&mut self) -> u8 {
         self.next_u32() as u8
+    }
+
+    fn r32(&mut self) -> u32 {
+        self.next_u32()
     }
 
     fn r64(&mut self) -> u64 {
@@ -318,6 +339,55 @@ impl<'x, R: ReadIO, W: WriteExt, Rng: RngMinimal> S3Full<'x, R, W, Rng> {
         }
 
         Ok(false)
+    }
+}
+
+pub struct S3HiderBytesPair<'a, R> {
+    pub bit_r: &'a mut S3BitReader,
+    pub r: &'a mut R,
+}
+impl<'a, R: ReadIO> S3HiderBytesPair<'a, R> {
+    fn fill(&mut self, max_s3: u64) -> std::io::Result<()> {
+        if self.is_eof() {
+            return Ok(())
+        }
+
+        self.bit_r.fill_buf(self.r)?;
+        let bits = 64 - (max_s3 - 1).leading_zeros();
+        self.bit_r.fill(bits as u8);
+        Ok(())
+    }
+
+    fn take_bits(&mut self, max_s3: u64) -> u64 {
+        let bits = 64 - (max_s3 - 1).leading_zeros();
+        self.bit_r.take_bits(max_s3, bits as u8)
+    }
+}
+
+impl<'a, R: ReadIO> HiderByteReader for S3HiderBytesPair<'a, R> {
+    fn is_eof(&self) -> bool {
+        self.bit_r.is_eof()
+    }
+
+    fn get_s3_bytes(&mut self, max_s3: u64) -> std::io::Result<u64> {
+        self.fill(max_s3)?;
+        if max_s3 == 0 || self.is_eof() {
+            return Ok(0)
+        }
+
+        Ok(self.take_bits(max_s3))
+    }
+
+    fn get_s3_bytes_rng_padding<Rng>(&mut self, max_s3: u64, rng: &mut Rng) -> std::io::Result<u64>
+    where Rng: crate::text::s3::RngMinimal {
+        self.bit_r.fill_rng(rng);
+        self.fill(max_s3)?;
+
+        if self.is_eof() {
+            Ok(rng.r64() % max_s3)
+        } else {
+            Ok(self.take_bits(max_s3))
+        }
     }
 }
 

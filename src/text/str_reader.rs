@@ -81,6 +81,20 @@ pub trait PeakableReadExt {
         }
     }
 
+    fn skip_char_while(&mut self, mut skip_while: impl FnMut(char) -> bool) -> std::io::Result<()> {
+        loop {
+            if self.is_eof()? {
+                break 
+            }
+            if skip_while(self.peak_char()?.unwrap()) {
+                self.read_char()?;
+            } else {
+                break
+            }
+        }
+        Ok(())
+    }
+
     fn read_char_expect(&mut self, expect_char: char, allow_empty: bool) -> std::io::Result<()> {
         let char = self.try_read_char()?;
         match char {
@@ -542,6 +556,23 @@ impl<R: std::io::Read> std::io::Read for ReadWraper<R> {
             
         Ok(readed)
     }
+}
+
+pub trait HiderByteReader {
+    fn is_eof(&self) -> bool;
+
+    /// Can return some zeros on the end of `u64` on EOF
+    /// 
+    /// `max_s3` is escluded
+    #[must_use]
+    fn get_s3_bytes(&mut self, max_s3: u64) -> std::io::Result<u64>;
+
+    /// Should preventing returning of zeros on the EOF
+    /// 
+    /// `max_s3` is escluded
+    #[must_use]
+    fn get_s3_bytes_rng_padding<Rng>(&mut self, max_s3: u64, rng: &mut Rng) -> std::io::Result<u64>
+    where Rng: crate::text::s3::RngMinimal;
 }
 
 #[cfg(test)]
