@@ -63,7 +63,7 @@ impl TimeFormat {
             TimeFormat::HMSMill => 24 * 60 * 60 * 1000,
         }
     }
-    
+
     pub const fn char_len(self) -> usize {
         match self {
             TimeFormat::HM => "23:59".len(),
@@ -86,7 +86,9 @@ impl TimeToBits {
     }
 
     pub fn mask(n: u8, fmt: TimeFormat) -> u64 {
-        if n == 0 { return 0 }
+        if n == 0 {
+            return 0
+        }
 
         let bits = f64::floor(f64::log2(fmt.variants() as f64) * n as f64) as u8;
         (!0u64) >> (64 - bits)
@@ -99,18 +101,13 @@ impl TimeToBits {
             TimeFormat::HMSMill => debug_assert!(n <= 2),
         }
 
-        Self {
-            bits: 0,
-            mul: 1,
-            rest_n: n,
-            fmt,
-        }
+        Self { bits: 0, mul: 1, rest_n: n, fmt }
     }
 
     pub const fn is_done(&self) -> bool {
         self.rest_n == 0
     }
-    
+
     pub fn try_take(&self) -> Option<u64> {
         self.is_done().then_some(self.bits)
     }
@@ -162,41 +159,25 @@ impl BitsToTime {
             TimeFormat::HMSMill => debug_assert!(n <= 2),
         }
 
-        Self {
-            bits: chunk,
-            rest_n: n,
-            fmt,
-        }
+        Self { bits: chunk, rest_n: n, fmt }
     }
 
     pub const fn new_hm(chunk: u64, n: u8) -> Self {
         debug_assert!(n <= 6);
 
-        Self {
-            bits: chunk,
-            rest_n: n,
-            fmt: TimeFormat::HM,
-        }
+        Self { bits: chunk, rest_n: n, fmt: TimeFormat::HM }
     }
 
     pub const fn new_hms(chunk: u64, n: u8) -> Self {
         debug_assert!(n <= 3);
 
-        Self {
-            bits: chunk,
-            rest_n: n,
-            fmt: TimeFormat::HMS,
-        }
+        Self { bits: chunk, rest_n: n, fmt: TimeFormat::HMS }
     }
 
     pub const fn new_hms_ms(chunk: u64, n: u8) -> Self {
         debug_assert!(n <= 2);
 
-        Self {
-            bits: chunk,
-            rest_n: n,
-            fmt: TimeFormat::HMSMill,
-        }
+        Self { bits: chunk, rest_n: n, fmt: TimeFormat::HMSMill }
     }
 
     pub const fn is_done(&self) -> bool {
@@ -216,7 +197,7 @@ impl BitsToTime {
     }
 
     fn next_u32(&mut self) -> Option<u32> {
-        (!self.is_done()).then(||{
+        (!self.is_done()).then(|| {
             self.rest_n -= 1;
             let ret = (self.bits % self.fmt.variants()) as u32;
             self.bits /= self.fmt.variants();
@@ -226,12 +207,14 @@ impl BitsToTime {
 }
 
 #[derive(Clone, Copy)]
-pub struct S3TimeRW { fmt: TimeFormat }
+pub struct S3TimeRW {
+    fmt: TimeFormat,
+}
 impl S3TimeRW {
     #[inline(always)]
     pub fn new(fmt: TimeFormat) -> Self {
         Self { fmt }
-    }   
+    }
 }
 
 impl S3WriterInfo for S3TimeRW {
@@ -280,7 +263,7 @@ impl<W: WriteExt> S3Writer<W> for S3TimeRW {
 
                 let s = x % 60;
                 let x = x / 60;
-                
+
                 let m = x % 60;
                 let h = x / 60;
 
@@ -300,7 +283,7 @@ impl<W: WriteExt> S3Writer<W> for S3TimeRW {
 
 impl<R: PeakableReadExt> S3Reader<R> for S3TimeRW {
     type Error = std::io::Error;
-    
+
     fn read(&mut self, r: &mut R) -> Result<u64, Self::Error> {
         let h = r.read_n2z()? as u64;
         r.read_char_expect(':', false)?;
@@ -324,7 +307,7 @@ impl<R: PeakableReadExt> S3Reader<R> for S3TimeRW {
 
 impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for S3TimeRW {
     type Error = std::io::Error;
-    
+
     fn read(&mut self, r: &mut StrReadWraper<R>) -> Result<u64, Self::Error> {
         self.read(r.wrap_mut())
     }
@@ -332,8 +315,8 @@ impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for S3TimeRW {
 
 #[cfg(test)]
 mod tests {
-    use rand::{RngCore, rng};
     use crate::text::str_writer::WriterFmt;
+    use rand::{RngCore, rng};
 
     use super::*;
 
@@ -347,14 +330,7 @@ mod tests {
             0b_00_1000_1000,
             0b_00_0011_1100,
         ];
-        let expects = vec![
-            "11:25",
-            "07:09",
-            "05:28",
-            "17:03",
-            "02:16",
-            "01:00",
-        ];
+        let expects = vec!["11:25", "07:09", "05:28", "17:03", "02:16", "01:00"];
 
         let time = String::with_capacity(5);
         let mut time = WriterFmt::new(time);
@@ -367,7 +343,6 @@ mod tests {
             b2t.write(&mut time).unwrap().unwrap();
             assert!(b2t.is_done());
             assert_eq!(time.as_ref(), &expect);
-
 
             let mut t2b = TimeToBits::new(1, TimeFormat::HM);
             assert_eq!(t2b.next(&time), Some(chunk));
@@ -389,12 +364,12 @@ mod tests {
                 time.push(' ');
             }
             let mut t2b = TimeToBits::new(5, TimeFormat::HM);
-            for time_s in time.split(' ').filter(|x|!x.is_empty()) {
+            for time_s in time.split(' ').filter(|x| !x.is_empty()) {
                 t2b.next(time_s);
             }
             assert!(t2b.is_done());
             assert_eq!(t2b.try_take().unwrap(), chunk_hm);
-            
+
             // HMS:
             time.clear();
             let chunk_hms = chunk & mask_hms;
@@ -403,12 +378,12 @@ mod tests {
                 time.push(' ');
             }
             let mut t2b = TimeToBits::new(2, TimeFormat::HMS);
-            for time_s in time.split(' ').filter(|x|!x.is_empty()) {
+            for time_s in time.split(' ').filter(|x| !x.is_empty()) {
                 t2b.next(time_s);
             }
             assert!(t2b.is_done());
             assert_eq!(t2b.try_take().unwrap(), chunk_hms);
-            
+
             // HMS_MS:
             time.clear();
             let chunk_hmsmill = chunk & mask_hmsmill;
@@ -417,7 +392,7 @@ mod tests {
                 time.push(' ');
             }
             let mut t2b = TimeToBits::new(1, TimeFormat::HMSMill);
-            for time_s in time.split(' ').filter(|x|!x.is_empty()) {
+            for time_s in time.split(' ').filter(|x| !x.is_empty()) {
                 t2b.next(time_s);
             }
             assert!(t2b.is_done());
@@ -425,7 +400,6 @@ mod tests {
         }
     }
 
-    
     #[test]
     fn test_bit_loss() {
         let bit_loss_proc = |time_n: u32| {

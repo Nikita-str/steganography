@@ -1,4 +1,4 @@
-use crate::{Result, Error};
+use crate::{Error, Result};
 use std::ffi::OsString;
 
 #[derive(Debug, Clone)]
@@ -20,12 +20,12 @@ impl Msg {
         match self {
             Msg::Txt(msg) => Ok(msg.into_bytes()),
             Msg::File(path) => {
-                // TODO: we can read it chunked/buffered, to read files of any length (more than RAM allow) 
+                // TODO: we can read it chunked/buffered, to read files of any length (more than RAM allow)
                 Ok(std::fs::read(path)?)
             }
         }
     }
-    
+
     pub fn into_string(self) -> Result<String> {
         match self {
             Msg::Txt(s) => Ok(s),
@@ -41,7 +41,7 @@ impl Msg {
 
     pub fn into_pair(self) -> Result<(Vec<u8>, MsgType)> {
         let ty = self.ty();
-        self.into_bytes().map(|x|(x, ty))
+        self.into_bytes().map(|x| (x, ty))
     }
 }
 
@@ -90,7 +90,7 @@ impl MsgType {
         match self {
             MsgType::Txt => {
                 let msg = String::from_utf8(msg)
-                    .map_err(|err|Error::InvalidMsg(Box::new(err)))?;
+                    .map_err(|err| Error::InvalidMsg(Box::new(err)))?;
                 println!("msg: \"{msg}\"");
             }
             MsgType::File => {
@@ -101,7 +101,7 @@ impl MsgType {
                 println!("Done!\nfile saved into \"{save_path}\"");
             }
             _ => {
-                return Err(Error::InvalidMsgTypeByte(self as u8));      
+                return Err(Error::InvalidMsgTypeByte(self as u8));
             }
         }
         Ok(())

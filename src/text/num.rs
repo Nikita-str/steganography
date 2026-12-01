@@ -20,7 +20,7 @@ impl Num10ToBits {
             rest_n: f32::ceil(chunk_bit_sz as f32 / LOG2_10) as u8,
         }
     }
-    
+
     pub const fn new_const<const CHUNK_SZ: u8>() -> Self {
         debug_assert!(CHUNK_SZ <= 64);
 
@@ -48,19 +48,19 @@ impl Num10ToBits {
     pub const fn is_done(&self) -> bool {
         self.rest_n == 0
     }
-    
+
     pub fn try_take(&self) -> Option<u64> {
         self.is_done().then_some(self.bits)
     }
 
     /// Handle num char, ignores all others.
-    /// 
+    ///
     /// # Panic
     /// * if `self.is_done()` & `ch` is num char
     pub fn next_any_char(&mut self, ch: char) -> Option<u64> {
         match ch {
             '0'..='9' => self.next_n10_char(ch),
-            _ => None
+            _ => None,
         }
     }
 
@@ -141,7 +141,7 @@ impl BitsToNum10 {
     }
 
     pub fn next_n10(&mut self) -> Option<u8> {
-        (!self.is_done()).then(||{
+        (!self.is_done()).then(|| {
             self.rest_n -= 1;
             let ret = (self.bits % 10) as u8;
             self.bits /= 10;
@@ -153,24 +153,28 @@ impl BitsToNum10 {
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 #[derive(Clone, Copy)]
-pub struct S3NumWriter<const IS_ZERO_DISPLAY: bool> { }
+pub struct S3NumWriter<const IS_ZERO_DISPLAY: bool> {}
 
 impl S3NumWriter<true> {
     #[inline(always)]
     pub fn new_display_zero() -> S3NumWriter<true> {
-        Self { }
+        Self {}
     }
 }
 impl S3NumWriter<false> {
     #[inline(always)]
     pub fn new_non_display_zero() -> S3NumWriter<false> {
-        Self { }
+        Self {}
     }
 }
 
 impl<const IS_ZERO_DISPLAY: bool> S3NumWriter<IS_ZERO_DISPLAY> {
     #[inline]
-    pub fn write_u8<W: WriteExt>(&mut self, w: &mut W, x: u8) -> Result<(), std::io::Error> {
+    pub fn write_u8<W: WriteExt>(
+        &mut self,
+        w: &mut W,
+        x: u8,
+    ) -> Result<(), std::io::Error> {
         debug_assert!(x < 10);
 
         if !IS_ZERO_DISPLAY && x == 0 {
@@ -191,7 +195,9 @@ impl<const IS_ZERO_DISPLAY: bool> S3WriterInfo for S3NumWriter<IS_ZERO_DISPLAY> 
     }
 }
 
-impl<W: WriteExt, const IS_ZERO_DISPLAY: bool> S3Writer<W> for S3NumWriter<IS_ZERO_DISPLAY> {
+impl<W: WriteExt, const IS_ZERO_DISPLAY: bool> S3Writer<W>
+    for S3NumWriter<IS_ZERO_DISPLAY>
+{
     type Error = std::io::Error;
 
     /// # Panics
@@ -329,9 +335,13 @@ impl<R: PeakableReadExt> S3Reader<R> for S3NumsReader {
                         return Ok(ret);
                     }
                 }
-                Some(_) | None if !once => return Err(std::io::Error::other("S3NumsReader: empty number")),
+                Some(_) | None if !once => {
+                    return Err(std::io::Error::other("S3NumsReader: empty number"))
+                }
                 Some(_) | None => {
-                    if self.is_reverse && !self.is_zeroed { ret *= 10u64.pow(cur_len as u32) }
+                    if self.is_reverse && !self.is_zeroed {
+                        ret *= 10u64.pow(cur_len as u32)
+                    }
                     return Ok(ret)
                 }
             }
@@ -344,13 +354,17 @@ impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for S3NumsReader {
 
     fn read(&mut self, r: &mut StrReadWraper<R>) -> Result<u64, Self::Error> {
         let mut cur_len = self.len;
-        let str = r.read_while(|c| {
-            if cur_len == 0 { false }
-            else {
-                cur_len -= 1;
-                '0' <= c && c <= '9'
-            }
-        }, true)?;
+        let str = r.read_while(
+            |c| {
+                if cur_len == 0 {
+                    false
+                } else {
+                    cur_len -= 1;
+                    '0' <= c && c <= '9'
+                }
+            },
+            true,
+        )?;
 
         if str.is_empty() {
             return Err(std::io::Error::other("S3NumsReader: empty number"))
@@ -367,10 +381,10 @@ impl S3Reader<&[u8]> for S3NumsReader {
         let r_bstr = *r_bstr0;
         let bstr_len = r_bstr.len().min(self.len as usize);
         let r_bstr = &r_bstr[..bstr_len];
-        
+
         let mut shift = 1;
         let mut ret = 0u64;
-        for x in r_bstr.into_iter().map(|&c|c - b'0') {
+        for x in r_bstr.into_iter().map(|&c| c - b'0') {
             let num = x as u64;
             if self.is_reverse {
                 ret = num * shift + ret;
@@ -379,8 +393,10 @@ impl S3Reader<&[u8]> for S3NumsReader {
                 ret = ret * 10 + num;
             }
         }
-        
-        if self.is_reverse && !self.is_zeroed { ret *= 10u64.pow(self.len as u32 - r_bstr.len() as u32) }
+
+        if self.is_reverse && !self.is_zeroed {
+            ret *= 10u64.pow(self.len as u32 - r_bstr.len() as u32)
+        }
 
         *r_bstr0 = &r_bstr0[bstr_len..];
         Ok(ret)
@@ -448,7 +464,7 @@ impl<W: WriteExt> S3Writer<W> for S3RevNumsWriter {
 
             let is_zero = num == 0;
             display_zero |= !is_zero;
-            
+
             if display_zero || !is_zero {
                 S3NumWriter::new_display_zero().write_u8(w, num)?;
             }
@@ -466,8 +482,8 @@ impl<W: WriteExt> S3Writer<W> for S3RevNumsWriter {
 
 #[cfg(test)]
 mod tests {
-    use crate::text::str_writer::WriterFmt;
     use crate::text::str_reader::ReadWraper;
+    use crate::text::str_writer::WriterFmt;
 
     use super::*;
 
@@ -481,27 +497,25 @@ mod tests {
 
     #[test]
     fn test_num_s3_write_read() {
-        let nums = vec![
-            0, 1, 2, 6, 12, 32, 568, 1234, 2345, 4567, 20, 600, 1020, 120,
-        ];
+        let nums = vec![0, 1, 2, 6, 12, 32, 568, 1234, 2345, 4567, 20, 600, 1020, 120];
 
         // let num = 0b_010_1010_1101;
         for num in nums {
             let mut w = S3RevNumsWriter::new(4, false);
-            
+
             let str = String::with_capacity(10);
             let mut str = WriterFmt::new(str);
-            
+
             str.clear();
             w.write(num, &mut str).unwrap();
-            
+
             let w = str.take_inner();
-            
+
             let mut str_r = ReadWraper::new_std(w.as_bytes());
             let mut r = S3NumsReader::new(4, true, false);
             assert_eq!(Some(num), r.read(&mut str_r).ok());
-            
-            let mut str_r = StrReadWraper::new_std(w.as_bytes()); 
+
+            let mut str_r = StrReadWraper::new_std(w.as_bytes());
             let mut r = S3NumsReader::new(4, true, false);
             assert_eq!(Some(num), r.read(&mut str_r).ok());
         }
@@ -517,14 +531,7 @@ mod tests {
             0b_100_1000_1000,
             0b_111_1100_1111,
         ];
-        let expects = vec![
-            "5860",
-            "9071",
-            "5030",
-            "7402",
-            "0611",
-            "9991",
-        ];
+        let expects = vec!["5860", "9071", "5030", "7402", "0611", "9991"];
 
         let chunk_bit_sz = 11;
         let mut nums = String::with_capacity(4);
@@ -560,19 +567,20 @@ mod tests {
             str.clear();
             wr.write(num, &mut str).unwrap();
             assert_eq!(str.as_ref(), &format!("{num}"));
-            
+
             str.clear();
             zeroed_wr.write(num, &mut str).unwrap();
             assert_eq!(str.as_ref(), &format!("{num:03}"));
         }
     }
-    
+
     #[test]
     fn test_num_s3_writer_rev() {
         let nums = vec![257, 739, 25, 100, 10, 0, 1, 2, 9];
 
         let expect_wr = vec!["752", "937", "520", "1", "10", "0", "100", "200", "900"];
-        let expect_zeroed = vec!["752", "937", "520", "001", "010", "000", "100", "200", "900"];
+        let expect_zeroed =
+            vec!["752", "937", "520", "001", "010", "000", "100", "200", "900"];
 
         let mut wr = S3RevNumsWriter::new(3, false);
         let mut zeroed_wr = S3RevNumsWriter::new(3, true);
@@ -584,7 +592,7 @@ mod tests {
             str.clear();
             wr.write(num, &mut str).unwrap();
             assert_eq!(str.as_ref(), &expect_wr[i]);
-            
+
             str.clear();
             zeroed_wr.write(num, &mut str).unwrap();
             assert_eq!(str.as_ref(), &expect_zeroed[i]);
@@ -598,7 +606,7 @@ mod tests {
         str.clear();
         wr.write(120, &mut str).unwrap();
         assert_eq!(str.as_ref(), "210");
-        
+
         str.clear();
         wr.write(1230, &mut str).unwrap();
         assert_eq!(str.as_ref(), "321");

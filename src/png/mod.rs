@@ -1,5 +1,5 @@
-mod writer;
 mod reader;
+mod writer;
 
 pub mod algo;
 pub mod img;

@@ -1,4 +1,3 @@
-
 type Result<T> = std::io::Result<T>;
 
 pub trait WriteExt {
@@ -28,7 +27,7 @@ pub trait WriteExt {
     }
 
     /// Writes [z]eroed `n3` that in `0..=999`
-    /// 
+    ///
     /// Examples:
     /// * `n3 = 157` --> `"157"`
     /// * `n3 = 17` --> `"017"`
@@ -48,7 +47,7 @@ pub trait WriteExt {
     }
 
     /// Writes `n3` that in `0..=999`
-    /// 
+    ///
     /// Examples:
     /// * `n3 = 157` --> `"157"`
     /// * `n3 = 17` --> `"17"`
@@ -61,9 +60,9 @@ pub trait WriteExt {
         }
         Ok(())
     }
-    
+
     /// Writes `n3` allowed [e]mpty that in `0..=999`
-    /// 
+    ///
     /// Examples:
     /// * `n3 = 157` --> `"157"`
     /// * `n3 = 17` --> `"17"`
@@ -90,10 +89,9 @@ pub trait WriteExt {
     }
 }
 
-
 pub trait HiderByteWriter {
     /// Can return some zeros on the end of `u64` on EOF
-    /// 
+    ///
     /// `max_s3` is escluded
     #[must_use]
     fn write_s3_bytes(&mut self, max_s3: u64, s3: u64) -> std::io::Result<()>;
@@ -155,25 +153,25 @@ impl<W: std::fmt::Write> std::ops::DerefMut for WriterFmt<W> {
 
 impl<W: std::fmt::Write> WriteExt for WriterFmt<W> {
     fn write_char(&mut self, ch: char) -> Result<()> {
-        self.w.write_char(ch).map_err(|x|std::io::Error::other(x))
+        self.w.write_char(ch).map_err(|x| std::io::Error::other(x))
     }
 
     fn write_str(&mut self, s: &str) -> Result<()> {
-        self.w.write_str(s).map_err(|x|std::io::Error::other(x))
+        self.w.write_str(s).map_err(|x| std::io::Error::other(x))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fmt::Write;
     use super::*;
+    use std::fmt::Write;
 
     #[test]
     fn test_write_char() {
         let mut str = String::new();
         let mut vec = Vec::<u8>::new();
 
-        let test_chars = "x3+Ab~`ыЙяёøઌ🌚🌚🌝🥰😎"; 
+        let test_chars = "x3+Ab~`ыЙяёøઌ🌚🌚🌝🥰😎";
 
         for ch in test_chars.chars() {
             str.write_char(ch).unwrap();
@@ -182,7 +180,7 @@ mod tests {
 
         assert_eq!(test_chars, str);
         assert_eq!(str.as_bytes(), &vec);
-        
+
         vec.clear();
         assert!(vec.is_empty());
 

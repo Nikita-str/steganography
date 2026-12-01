@@ -60,10 +60,7 @@ pub struct IdReader {
 
 impl IdReader {
     pub fn new(hide_len: u8, postfix_len: u8) -> Self {
-        Self {
-            hide_r: S3NumsReader::new(hide_len, true, true),
-            postfix_len,
-        }
+        Self { hide_r: S3NumsReader::new(hide_len, true, true), postfix_len }
     }
 }
 
@@ -79,7 +76,7 @@ impl S3WriterInfo for IdReader {
 
 impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for IdReader {
     type Error = std::io::Error;
-    
+
     fn read(&mut self, r: &mut StrReadWraper<R>) -> Result<u64, Self::Error> {
         let id_str = r.read_nums(true)?;
         if id_str.is_empty() {
@@ -96,9 +93,9 @@ impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for IdReader {
 
 #[cfg(test)]
 mod tests {
-    use rand::rng;
-    use crate::text::str_writer::WriterFmt;
     use super::*;
+    use crate::text::str_writer::WriterFmt;
+    use rand::rng;
 
     #[test]
     fn test_id_writer() {
@@ -113,7 +110,7 @@ mod tests {
         for num in nums {
             str.clear();
             wr.write(num as u64, &mut str, &mut rng).unwrap();
-            
+
             let str = str.as_bytes();
             let len = str.len();
             assert_eq!(num % 10, str[len - 4] - b'0');

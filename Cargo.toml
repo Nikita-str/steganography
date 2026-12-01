@@ -3,6 +3,12 @@ name = "steganography"
 version = "0.1.0"
 edition = "2024"
 
+[lints.clippy]
+collapsible_if = "allow"
+module_inception = "allow"
+option_map_unit_fn = "allow"
+new_without_default = "allow"
+
 [dependencies]
 image = "0.25.6"
 thiserror = "2.0.12"

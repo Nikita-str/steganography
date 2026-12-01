@@ -1,4 +1,3 @@
-
 /// Allow to read single byte in a splitted by bits way.\
 /// You can read next chunk of bits in LE order by [`Self::next_le`].\
 /// To take the byte after it readed use [`Self::take_byte`].
@@ -9,10 +8,7 @@ pub struct SingleByteReader {
 impl SingleByteReader {
     #[inline(always)]
     pub fn new() -> Self {
-        Self {
-            cur_byte: 0,
-            cur_bit: 0,
-        }
+        Self { cur_byte: 0, cur_bit: 0 }
     }
     #[inline(always)]
     pub fn is_done(&self) -> bool {
@@ -45,10 +41,7 @@ pub struct ConstBytesReader {
 }
 impl ConstBytesReader {
     pub fn new(bits: u8) -> Self {
-        Self {
-            br: SingleByteReader::new(),
-            bits,
-        }
+        Self { br: SingleByteReader::new(), bits }
     }
     #[inline(always)]
     pub fn is_not_started(&self) -> bool {
@@ -64,7 +57,7 @@ impl ConstBytesReader {
     }
     #[inline(always)]
     pub fn try_take_next_le_byte(&mut self, part_of_byte: u8) -> Option<u8> {
-        self.next_le(part_of_byte).then(||self.br.take_byte())
+        self.next_le(part_of_byte).then(|| self.br.take_byte())
     }
     #[inline(always)]
     pub fn reset(&mut self) {
@@ -72,7 +65,7 @@ impl ConstBytesReader {
     }
 }
 
-/// Reads bits(parts of bytes) until it fills the buffer. 
+/// Reads bits(parts of bytes) until it fills the buffer.
 pub struct ConstBufReader {
     reader: ConstBytesReader,
     buf: Vec<u8>,
@@ -84,19 +77,18 @@ impl ConstBufReader {
         assert!((1..=8).contains(&bits));
         let reader = ConstBytesReader::new(bits);
         let buf = Vec::with_capacity(expected_size);
-        Self {
-            reader,
-            buf,
-            expected_size,
-            mask: (1u8 << bits) - 1,
-        }
+        Self { reader, buf, expected_size, mask: (1u8 << bits) - 1 }
     }
 
     /// # Result
     /// is buffer full?
-    pub fn read_while_can<I, F>(&mut self, chan_iter: &mut I, mut map_iter_to_bits: F) -> bool
+    pub fn read_while_can<I, F>(
+        &mut self,
+        chan_iter: &mut I,
+        mut map_iter_to_bits: F,
+    ) -> bool
     where
-        I:  Iterator<Item = u8>,
+        I: Iterator<Item = u8>,
         F: FnMut(&mut I) -> Option<u8>,
     {
         while !self.is_done() {

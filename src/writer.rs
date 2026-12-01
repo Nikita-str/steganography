@@ -1,4 +1,3 @@
-
 /// Allow to write single byte in a splitted by bits way.\
 /// You can take next chunk of bits by [`Self::next`]
 pub struct SingleByteWriter {
@@ -8,10 +7,7 @@ pub struct SingleByteWriter {
 impl SingleByteWriter {
     #[inline(always)]
     pub fn new(byte: u8) -> Self {
-        Self {
-            cur_byte: byte,
-            cur_bit: 0,
-        }
+        Self { cur_byte: byte, cur_bit: 0 }
     }
     #[inline(always)]
     pub fn is_done(&self) -> bool {
@@ -28,7 +24,7 @@ impl SingleByteWriter {
     #[inline]
     #[allow(unused)]
     pub fn try_next(&mut self, bits: u8) -> Option<u8> {
-        (!self.is_done()).then(||self.next(bits))
+        (!self.is_done()).then(|| self.next(bits))
     }
 }
 
@@ -43,10 +39,7 @@ impl ConstBytesWriter {
     /// * if `bits` > 8
     pub fn new(first_byte: u8, bits: u8) -> Self {
         assert!(bits <= 8);
-        Self {
-            bw: SingleByteWriter::new(first_byte),
-            bits,
-        }
+        Self { bw: SingleByteWriter::new(first_byte), bits }
     }
     #[inline(always)]
     pub fn is_done(&self) -> bool {
@@ -72,7 +65,7 @@ impl<I: Iterator<Item = u8>> IterByteWriter<I> {
     /// # panic
     /// * if `bits` > 8
     pub fn new(mut iter: I, bits: u8) -> Self {
-        let first_byte = iter.next(); 
+        let first_byte = iter.next();
         Self {
             bw: ConstBytesWriter::new(first_byte.unwrap_or(0), bits),
             iter,
@@ -90,9 +83,10 @@ impl<I: Iterator<Item = u8>> IterByteWriter<I> {
     /// # Return
     /// * `true` if all data is written
     pub fn write_bits<F>(&mut self, mut f_write: F) -> bool
-    where F: FnMut(u8) -> bool
+    where
+        F: FnMut(u8) -> bool,
     {
-        let next_bits = self.next_bits.take().unwrap_or_else(||self.bw.next());
+        let next_bits = self.next_bits.take().unwrap_or_else(|| self.bw.next());
         if !f_write(next_bits) {
             self.next_bits = Some(next_bits);
         } else if self.bw.is_done() {
@@ -124,8 +118,7 @@ impl<I: Iterator<Item = u8>> HiderWriter for IterByteWriter<I> {
     }
 }
 
-pub(in crate) trait HiderWriter {
+pub(crate) trait HiderWriter {
     fn is_done(&self) -> bool;
     fn bytes_left(&mut self) -> usize;
 }
-

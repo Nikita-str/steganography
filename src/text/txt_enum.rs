@@ -1,4 +1,5 @@
-use std::{borrow::Cow, collections::HashMap};
+use std::borrow::Cow;
+use std::collections::HashMap;
 
 use crate::text::s3::{RngMinimal, S3Reader, S3WriterInfo, S3WriterRand};
 use crate::text::str_reader::StrReadWraper;
@@ -29,17 +30,23 @@ impl TxtEnum {
     }
 
     fn transmute_small_into_big(&mut self) {
-        if !self.is_small() { return }
+        if !self.is_small() {
+            return
+        }
 
         let mut small = TxtEnum::Small(Vec::new());
         std::mem::swap(self, &mut small);
-        
+
         let mut i = 0;
-        let big = small.take_small().into_iter().map(|x|{
-            i += 1;
-            (i - 1, x)
-        }).collect();
-        
+        let big = small
+            .take_small()
+            .into_iter()
+            .map(|x| {
+                i += 1;
+                (i - 1, x)
+            })
+            .collect();
+
         *self = TxtEnum::Big(big);
     }
 
@@ -48,7 +55,7 @@ impl TxtEnum {
             TxtEnum::Small(small) => small.get(val as usize),
             TxtEnum::Big(big) => big.get(&val),
         };
-        x.map(|x|x.as_ref())
+        x.map(|x| x.as_ref())
     }
 }
 
@@ -85,7 +92,7 @@ impl TxtVariation {
     }
 
     pub fn add_string_iter(&mut self, iter: impl IntoIterator<Item = String>) {
-        iter.into_iter().for_each(|s|self.add_string(s));
+        iter.into_iter().for_each(|s| self.add_string(s));
     }
 
     pub fn add_string(&mut self, s: String) {
@@ -93,13 +100,13 @@ impl TxtVariation {
     }
 
     pub fn add_str_iter(&mut self, iter: impl IntoIterator<Item = &'static str>) {
-        iter.into_iter().for_each(|s|self.add_str(s));
+        iter.into_iter().for_each(|s| self.add_str(s));
     }
 
     pub fn add_str(&mut self, s: &'static str) {
         self.add_cow(Cow::Borrowed(s));
     }
-    
+
     pub fn add_cow(&mut self, cow: Cow<'static, str>) {
         if let TxtEnum::Small(small) = &self.inner {
             if small.len() >= 8 {
@@ -110,14 +117,13 @@ impl TxtVariation {
         match &mut self.inner {
             TxtEnum::Small(small) => {
                 small.push(cow);
-            },
+            }
             TxtEnum::Big(big) => {
                 let val = big.len() as u32;
                 big.insert(val, cow);
             }
         }
     }
-
 
     fn seal_prepare(&mut self) {
         if self.s3 == 0 || self.s3 == 1 {
@@ -127,16 +133,20 @@ impl TxtVariation {
         assert!(self.variation_amount() > 1);
     }
 
-    /// # Panics 
+    /// # Panics
     /// * if `self.variation_amount() <= 1`
     pub fn seal_w(mut self) -> TxtVariationWriter {
         self.seal_prepare();
         TxtVariationWriter::new(self)
     }
-    
-    /// # Panics 
+
+    /// # Panics
     /// * if `self.variation_amount() <= 1`
-    pub fn seal_r(mut self, valid_char: IsValidChar, default: Option<u32>) -> TxtVariationReader {
+    pub fn seal_r(
+        mut self,
+        valid_char: IsValidChar,
+        default: Option<u32>,
+    ) -> TxtVariationReader {
         self.seal_prepare();
         TxtVariationReader::new(self, valid_char, default)
     }
@@ -164,7 +174,7 @@ impl TxtVariationWriter {
                     panic!("TxtVariationSealed: To high ratio");
                 }
                 ratio as u8
-            }
+            },
         }
     }
     pub fn into_inner(self) -> TxtVariation {
@@ -200,10 +210,10 @@ impl<W: WriteExt, Rng: RngMinimal> S3WriterRand<W, Rng> for TxtVariationWriter {
                 x2 -= self.inner.s3 as u64;
             }
             debug_assert!(x2 < self.inner.variation_amount() as u64);
-            
+
             x = x2
         }
-        
+
         let Some(key) = self.inner.inner.find_str(x as u32) else {
             return Err(std::io::Error::other(format!("No key for {x} value?!")))
         };
@@ -228,27 +238,18 @@ pub struct IsValidCharEng {
 }
 impl IsValidCharEng {
     pub fn new_lower() -> Self {
-        Self {
-            lower: true,
-            capital: false,
-        }
+        Self { lower: true, capital: false }
     }
     pub fn new_capital() -> Self {
-        Self {
-            lower: false,
-            capital: true,
-        }
+        Self { lower: false, capital: true }
     }
     pub fn new_any() -> Self {
-        Self {
-            lower: true,
-            capital: true,
-        }
+        Self { lower: true, capital: true }
     }
 }
 
 impl IsValidCharSeq for IsValidCharEng {
-    fn reset(&mut self) { }
+    fn reset(&mut self) {}
 
     fn is_valid(&mut self, c: char) -> bool {
         match c {
@@ -257,7 +258,7 @@ impl IsValidCharSeq for IsValidCharEng {
             _ => false,
         }
     }
-    
+
     fn clone_boxed(&self) -> Box<dyn IsValidCharSeq> {
         Box::new(self.clone())
     }
@@ -273,8 +274,10 @@ impl IsValidCharEngNum {
         Self { num, first: true }
     }
 }
-impl IsValidCharSeq for IsValidCharEngNum {     
-    fn reset(&mut self) { self.first = true; }
+impl IsValidCharSeq for IsValidCharEngNum {
+    fn reset(&mut self) {
+        self.first = true;
+    }
 
     fn is_valid(&mut self, c: char) -> bool {
         match c {
@@ -294,7 +297,7 @@ impl IsValidCharSeq for IsValidCharEngNum {
 pub enum IsValidChar {
     Eng(IsValidCharEng),
     EngThenNum(IsValidCharEngNum),
-    Dyn(Box<dyn IsValidCharSeq>)
+    Dyn(Box<dyn IsValidCharSeq>),
 }
 impl Clone for IsValidChar {
     fn clone(&self) -> Self {
@@ -321,12 +324,10 @@ impl IsValidCharSeq for IsValidChar {
             IsValidChar::Dyn(x) => x.is_valid(c),
         }
     }
-    
+
     fn clone_boxed(&self) -> Box<dyn IsValidCharSeq> {
         unimplemented!()
     }
-
-    
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -342,19 +343,20 @@ pub struct TxtVariationReader {
     unkn_value: Option<u32>,
 }
 impl TxtVariationReader {
-    pub fn new(mut var: TxtVariation, valid_char: IsValidChar, default: Option<u32>) -> Self {
+    pub fn new(
+        mut var: TxtVariation,
+        valid_char: IsValidChar,
+        default: Option<u32>,
+    ) -> Self {
         var.inner.transmute_small_into_big();
-        let map = var.inner.take_big().into_iter().map(|(k,v)|(v, k)).collect();
+        let map = var.inner.take_big().into_iter().map(|(k, v)| (v, k)).collect();
 
         if let Some(x) = default {
             assert!(x < var.s3, "must be: {x} < {}", var.s3);
         }
 
         Self {
-            inner: Box::new(InnerReader {
-                map,
-                valid_chars: valid_char,
-            }),
+            inner: Box::new(InnerReader { map, valid_chars: valid_char }),
             s3: var.s3,
             unkn_value: default,
         }
@@ -379,7 +381,7 @@ impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for TxtVariationReader {
     fn read(&mut self, r: &mut StrReadWraper<R>) -> Result<u64, Self::Error> {
         let valid_chars = &mut self.inner.valid_chars;
         valid_chars.reset();
-        let mut s = &*r.read_while(|c|valid_chars.is_valid(c), true)?;
+        let mut s = &*r.read_while(|c| valid_chars.is_valid(c), true)?;
         self.read(&mut s)
     }
 }
@@ -393,30 +395,38 @@ impl S3Reader<&str> for TxtVariationReader {
             None => match self.unkn_value {
                 Some(x) => Ok(x as u64),
                 None => panic!("TxtVariationReader: {s:?} unknown variation!"),
-            }
+            },
         }
     }
 }
-
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 #[cfg(test)]
 mod tests {
-    use rand::rng;
-    use crate::text::str_writer::WriterFmt;
     use super::*;
+    use crate::text::str_writer::WriterFmt;
+    use rand::rng;
 
     #[test]
-    pub fn test_txt_rw() {        
+    pub fn test_txt_rw() {
         let v = vec![
-            "Abobus", "Autobus", "Bus", "Busy", 
-            "Dinosaurs", "Agrosaurus", "Triceratops", "TRex",
-            "Diplodocus", "Brontosaurus", "Stegosaurus", "Streptococcus",
+            "Abobus",
+            "Autobus",
+            "Bus",
+            "Busy",
+            "Dinosaurs",
+            "Agrosaurus",
+            "Triceratops",
+            "TRex",
+            "Diplodocus",
+            "Brontosaurus",
+            "Stegosaurus",
+            "Streptococcus",
         ];
 
         let mut var = TxtVariation::new(12);
-        var.add_str_iter(v.iter().map(|x|*x));
+        var.add_str_iter(v.iter().map(|x| *x));
 
         let mut w = var.clone().seal_w();
         let mut r = var.seal_r(IsValidChar::Eng(IsValidCharEng::new_any()), Some(9));
@@ -438,12 +448,12 @@ mod tests {
         txt_var.add_str_iter(["A", "B", "C"].into_iter());
         let x = txt_var.seal_w();
         assert_eq!(2, x.bits_once());
-        
+
         let mut txt_var = TxtVariation::new(10);
         txt_var.add_str_iter(["A", "B", "C", "D"].into_iter());
         let x = txt_var.seal_w();
         assert_eq!(2, x.bits_once());
-        
+
         let mut txt_var = TxtVariation::new(10);
         txt_var.add_str_iter(["A", "B", "C", "D", "E"].into_iter());
         let x = txt_var.seal_w();
@@ -453,9 +463,18 @@ mod tests {
     #[test]
     pub fn test_txt_enum() {
         let v = vec![
-            "Abobus", "Autobus", "Bus", "Busy", 
-            "Dinosaurs", "Agrosaurus", "Triceratops", "T-Rexus",
-            "Diplodocus", "Brontosaurus", "Stegosaurus", "Streptococcus",
+            "Abobus",
+            "Autobus",
+            "Bus",
+            "Busy",
+            "Dinosaurs",
+            "Agrosaurus",
+            "Triceratops",
+            "T-Rexus",
+            "Diplodocus",
+            "Brontosaurus",
+            "Stegosaurus",
+            "Streptococcus",
         ];
         let mut expect = Vec::with_capacity(2);
 
@@ -465,16 +484,16 @@ mod tests {
 
         for s3 in [7, 12, 3, 5] {
             let mut var = TxtVariation::new(12);
-            var.add_str_iter(v.iter().map(|x|*x));
+            var.add_str_iter(v.iter().map(|x| *x));
             var.set_s3(s3);
             let mut var = var.seal_w();
-            
+
             for x in 0..100u32 {
                 str.clear();
-                
+
                 let x = x % s3;
                 var.write(x as u64, &mut str, &mut rng).unwrap();
-                
+
                 let s = str.as_ref();
                 let i = x as usize;
                 expect.clear();
@@ -487,9 +506,11 @@ mod tests {
                     }
                 }
 
-                assert!(expect.contains(&s.as_str()), "{x} --> {s:?}   expect in: {expect:?}");
+                assert!(
+                    expect.contains(&s.as_str()),
+                    "{x} --> {s:?}   expect in: {expect:?}"
+                );
             }
         }
-
     }
 }

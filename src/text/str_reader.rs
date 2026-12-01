@@ -1,10 +1,12 @@
-
 pub type Result<T> = std::io::Result<T>;
 
 #[inline(always)]
 fn convert_bytes_to_char(bytes: &[u8]) -> std::io::Result<char> {
-    let s = str::from_utf8(bytes).map_err(|_|std::io::Error::other("Invalid UTF-8 char seq"))?;
-    s.chars().next().ok_or_else(||std::io::Error::other("Empty string?!")) 
+    let s = str::from_utf8(bytes)
+        .map_err(|_| std::io::Error::other("Invalid UTF-8 char seq"))?;
+    s.chars()
+        .next()
+        .ok_or_else(|| std::io::Error::other("Empty string?!"))
 }
 
 pub trait PeakableReadExt {
@@ -18,7 +20,7 @@ pub trait PeakableReadExt {
     }
 
     fn test_byte(&mut self, n: u8, expect: u8) -> Result<bool> {
-        self.peak_byte(n).map(|x|x == Some(expect))
+        self.peak_byte(n).map(|x| x == Some(expect))
     }
     fn test_next_bytes(&mut self, expects: &[u8]) -> Result<bool> {
         for (n, x) in expects.iter().enumerate() {
@@ -55,7 +57,7 @@ pub trait PeakableReadExt {
                     b
                 } else {
                     return Ok(None)
-                }       
+                }
             };
         }
         let b1 = peak_b!(0);
@@ -64,27 +66,30 @@ pub trait PeakableReadExt {
             0 => Ok(Some(b1 as char)),
             2 => {
                 let b2 = peak_b!(1);
-                convert_bytes_to_char(&[b1, b2]).map(|x|Some(x))
+                convert_bytes_to_char(&[b1, b2]).map(|x| Some(x))
             }
             3 => {
                 let b2 = peak_b!(1);
                 let b3 = peak_b!(2);
-                convert_bytes_to_char(&[b1, b2, b3]).map(|x|Some(x))
+                convert_bytes_to_char(&[b1, b2, b3]).map(|x| Some(x))
             }
             4 => {
                 let b2 = peak_b!(1);
                 let b3 = peak_b!(2);
                 let b4 = peak_b!(3);
-                convert_bytes_to_char(&[b1, b2, b3, b4]).map(|x|Some(x))
+                convert_bytes_to_char(&[b1, b2, b3, b4]).map(|x| Some(x))
             }
             _ => Err(std::io::Error::other("Invalid UTF-8 char seq")),
         }
     }
 
-    fn skip_char_while(&mut self, mut skip_while: impl FnMut(char) -> bool) -> std::io::Result<()> {
+    fn skip_char_while(
+        &mut self,
+        mut skip_while: impl FnMut(char) -> bool,
+    ) -> std::io::Result<()> {
         loop {
             if self.is_eof()? {
-                break 
+                break
             }
             if skip_while(self.peak_char()?.unwrap()) {
                 self.read_char()?;
@@ -95,18 +100,28 @@ pub trait PeakableReadExt {
         Ok(())
     }
 
-    fn read_char_expect(&mut self, expect_char: char, allow_empty: bool) -> std::io::Result<()> {
+    fn read_char_expect(
+        &mut self,
+        expect_char: char,
+        allow_empty: bool,
+    ) -> std::io::Result<()> {
         let char = self.try_read_char()?;
         match char {
             Some(c) if c == expect_char => Ok(()),
             None if allow_empty => Ok(()),
-            _ => Err(std::io::Error::other("expect char"))
-        }   
+            _ => Err(std::io::Error::other("expect char")),
+        }
     }
 
-    fn read_str_expect(&mut self, expect_str: &str, mut allow_empty: bool) -> std::io::Result<()> {
-        if expect_str.is_empty() && allow_empty { return Ok(()) }
-        
+    fn read_str_expect(
+        &mut self,
+        expect_str: &str,
+        mut allow_empty: bool,
+    ) -> std::io::Result<()> {
+        if expect_str.is_empty() && allow_empty {
+            return Ok(())
+        }
+
         for expect_char in expect_str.chars() {
             self.read_char_expect(expect_char, allow_empty)?;
             allow_empty = false;
@@ -145,14 +160,16 @@ pub trait PeakableReadExt {
         let n2 = self.read_char()?;
 
         if !n1.is_ascii_digit() || !n2.is_ascii_digit() {
-            return Err(std::io::Error::other(format!("char ({n1:?} | {n2:?}) was not a digit")))
+            return Err(std::io::Error::other(format!(
+                "char ({n1:?} | {n2:?}) was not a digit"
+            )))
         }
 
         let n1 = (n1 as u8) - b'0';
         let n2 = (n2 as u8) - b'0';
-        Ok(n1 * 10 + n2) 
+        Ok(n1 * 10 + n2)
     }
-    
+
     /// Reads [z]eroed `n2` that in `0..=999`
     fn read_n3z(&mut self) -> std::io::Result<u16> {
         let n2z = self.read_n2z()? as u16;
@@ -163,20 +180,24 @@ pub trait PeakableReadExt {
         }
 
         let n3 = ((n3 as u8) - b'0') as u16;
-        Ok(n2z * 10 + n3) 
+        Ok(n2z * 10 + n3)
     }
-    
+
     fn read_str(&mut self, str: &mut String, char_len: u8) -> std::io::Result<()> {
         for _ in 0..char_len {
             str.push(self.read_char()?);
         }
         Ok(())
     }
-    
-    fn read_str_until_char(&mut self, str: &mut String, unitl_char: char) -> std::io::Result<()> {
+
+    fn read_str_until_char(
+        &mut self,
+        str: &mut String,
+        unitl_char: char,
+    ) -> std::io::Result<()> {
         loop {
             if self.is_eof()? {
-                break 
+                break
             }
             if self.test_next_char(unitl_char)? {
                 break
@@ -185,10 +206,14 @@ pub trait PeakableReadExt {
         }
         Ok(())
     }
-    
+
     /// # Returns
     /// `Option<next_char>`
-    fn read_str_until_char_ext(&mut self, str: &mut String, unitl_char: char) -> std::io::Result<Option<char>> {
+    fn read_str_until_char_ext(
+        &mut self,
+        str: &mut String,
+        unitl_char: char,
+    ) -> std::io::Result<Option<char>> {
         loop {
             if self.is_eof()? {
                 return Ok(None)
@@ -200,11 +225,15 @@ pub trait PeakableReadExt {
             str.push(ch);
         }
     }
-    
-    fn read_str_while(&mut self, str: &mut String, mut while_f: impl FnMut(char) -> bool) -> std::io::Result<()> {
+
+    fn read_str_while(
+        &mut self,
+        str: &mut String,
+        mut while_f: impl FnMut(char) -> bool,
+    ) -> std::io::Result<()> {
         loop {
             if self.is_eof()? {
-                break 
+                break
             }
             match self.peak_char()? {
                 Some(ch) if while_f(ch) => {
@@ -212,13 +241,17 @@ pub trait PeakableReadExt {
                     debug_assert_eq!(ch, rch);
                     str.push(rch);
                 }
-                _ => return Ok(())
+                _ => return Ok(()),
             }
         }
         Ok(())
     }
-    
-    fn read_str_while_ext(&mut self, str: &mut String, mut while_f: impl FnMut(char) -> bool) -> std::io::Result<Option<char>> {
+
+    fn read_str_while_ext(
+        &mut self,
+        str: &mut String,
+        mut while_f: impl FnMut(char) -> bool,
+    ) -> std::io::Result<Option<char>> {
         loop {
             if self.is_eof()? {
                 return Ok(None)
@@ -256,7 +289,7 @@ impl<R> ReadWraper<R> {
             buf: vec![0; capacity],
             i_start: 0,
             i_end: 0,
-            is_buf_empty: true, 
+            is_buf_empty: true,
             is_r_eof: false,
         }
     }
@@ -293,7 +326,9 @@ impl<R: std::io::Read> ReadWraper<R> {
         if self.i_start == 0 {
             return
         }
-        todo!("rn `make_continuous` is not implimented, sorry! (You need it only to peak more than capactiy... do you really need it?)")
+        todo!(
+            "rn `make_continuous` is not implimented, sorry! (You need it only to peak more than capactiy... do you really need it?)"
+        )
     }
 
     pub fn peak(&mut self, n: usize) -> Result<Option<u8>> {
@@ -305,10 +340,12 @@ impl<R: std::io::Read> ReadWraper<R> {
             self.make_continuous();
             self.buf.reserve(n - self.buf_len());
 
-            // SAFETY: we controls our bounds by `i_start` & `i_end` 
+            // SAFETY: we controls our bounds by `i_start` & `i_end`
             //         so this action only allows to fill the buf
             //         but does not allow to read something that was not recieved from reader(`self.r`)
-            unsafe { self.buf.set_len(n); }
+            unsafe {
+                self.buf.set_len(n);
+            }
 
             self.fill_buf()?;
         }
@@ -335,7 +372,7 @@ impl<R: std::io::Read> ReadWraper<R> {
         let capacity = self.buf_capacity();
         let mut need_read = capacity - self.buf_len();
         let mut readed_once = false;
-        
+
         let mut from;
         let mut to;
         let mut need_change_from_to;
@@ -427,7 +464,7 @@ impl<R: std::io::Read> StrReadWraper<R> {
             str_buf: String::with_capacity(256),
         }
     }
-    
+
     #[inline(always)]
     pub fn str_buf_is_empty(&self) -> bool {
         self.str_buf.is_empty()
@@ -456,33 +493,44 @@ impl<R: std::io::Read> StrReadWraper<R> {
     pub fn str_buf(&self) -> &str {
         &self.str_buf
     }
-    
+
     pub fn str_buf_mut(&mut self) -> &mut str {
         &mut self.str_buf
     }
-    
+
     pub fn clear_str_buf(&mut self) {
         self.str_buf.clear();
     }
 
-    pub fn read_while_not_ignore(&mut self, not_ch: char, clear: bool) -> Result<&mut str> {
+    pub fn read_while_not_ignore(
+        &mut self,
+        not_ch: char,
+        clear: bool,
+    ) -> Result<&mut str> {
         self.str_buf_empty_test(clear);
 
-        let r = self.r_wrap.read_str_while_ext(&mut self.str_buf, |ch|ch != not_ch)?;
+        let r = self.r_wrap.read_str_while_ext(&mut self.str_buf, |ch| ch != not_ch)?;
         if r != Some(not_ch) {
-            return Err(std::io::Error::other(format!("Expected Some({not_ch}) but was {r:?}")));
+            return Err(std::io::Error::other(format!(
+                "Expected Some({not_ch}) but was {r:?}"
+            )));
         }
-        
+
         Ok(&mut self.str_buf)
     }
-    
+
     pub fn read_nums(&mut self, clear: bool) -> Result<&mut str> {
         self.str_buf_empty_test(clear);
-        self.r_wrap.read_str_while(&mut self.str_buf, |c|c.is_ascii_digit())?;
+        self.r_wrap
+            .read_str_while(&mut self.str_buf, |c| c.is_ascii_digit())?;
         Ok(&mut self.str_buf)
     }
 
-    pub fn read_while(&mut self, while_f: impl FnMut(char) -> bool, clear: bool) -> Result<&mut str> {
+    pub fn read_while(
+        &mut self,
+        while_f: impl FnMut(char) -> bool,
+        clear: bool,
+    ) -> Result<&mut str> {
         self.str_buf_empty_test(clear);
         self.r_wrap.read_str_while(&mut self.str_buf, while_f)?;
         Ok(&mut self.str_buf)
@@ -518,7 +566,6 @@ impl<R: std::io::Read> PeakableReadExt for ReadWraper<R> {
     }
 }
 
-
 impl<R: std::io::Read> std::io::Read for ReadWraper<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let mut readed = 0;
@@ -534,7 +581,7 @@ impl<R: std::io::Read> std::io::Read for ReadWraper<R> {
             if self.is_eof() {
                 break
             }
-            
+
             let from = self.i_start;
             let len;
             if self.i_start < self.i_end {
@@ -549,11 +596,13 @@ impl<R: std::io::Read> std::io::Read for ReadWraper<R> {
             debug_assert!(len != 0);
             self.i_start += len;
             readed += len;
-            
-            if readed > 20 { panic!() }
+
+            if readed > 20 {
+                panic!()
+            }
             self.upd_bounds();
         }
-            
+
         Ok(readed)
     }
 }
@@ -562,23 +611,28 @@ pub trait HiderByteReader {
     fn is_eof(&self) -> bool;
 
     /// Can return some zeros on the end of `u64` on EOF
-    /// 
+    ///
     /// `max_s3` is escluded
     #[must_use]
     fn get_s3_bytes(&mut self, max_s3: u64) -> std::io::Result<u64>;
 
     /// Should preventing returning of zeros on the EOF
-    /// 
+    ///
     /// `max_s3` is escluded
     #[must_use]
-    fn get_s3_bytes_rng_padding<Rng>(&mut self, max_s3: u64, rng: &mut Rng) -> std::io::Result<u64>
-    where Rng: crate::text::s3::RngMinimal;
+    fn get_s3_bytes_rng_padding<Rng>(
+        &mut self,
+        max_s3: u64,
+        rng: &mut Rng,
+    ) -> std::io::Result<u64>
+    where
+        Rng: crate::text::s3::RngMinimal;
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::Read;
     use super::*;
+    use std::io::Read;
 
     #[test]
     fn test_read() {
@@ -612,7 +666,7 @@ mod tests {
         assert_eq!(r.try_read_byte().unwrap(), Some(13));
         assert!(r.is_eof());
         assert_eq!(r.try_read_byte().unwrap(), None);
-        
+
         for i in 0..7 {
             let mut r = ReadWraper::with_capacity(v.as_slice(), 4);
             let mut vv = vec![];
@@ -622,7 +676,7 @@ mod tests {
             r.read_to_end(&mut vv).unwrap();
             assert_eq!(vv.as_slice(), v.as_slice());
         }
-          
+
         for i in 0..7 {
             let mut r = ReadWraper::with_capacity(v.as_slice(), 4);
             let mut vv = vec![];

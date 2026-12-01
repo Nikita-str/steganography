@@ -3,26 +3,27 @@
 // * 3 bits have S3 = 8
 // * HM: [00:00 ..= 23:59] have S3 = 24 * 60 = 1440
 
-use rand::{Rng, RngCore};
-use std::io::Read as ReadIO;
-use std::io::Write as WriteIO;
-use crate::text::str_reader::HiderByteReader;
-use crate::text::str_reader::ReadWraper;
-use crate::text::str_reader::StrReadWraper;
+use crate::text::str_reader::{HiderByteReader, ReadWraper, StrReadWraper};
 use crate::text::str_writer::WriteExt;
+use rand::{Rng, RngCore};
+use std::io::{Read as ReadIO, Write as WriteIO};
 
 pub trait S3WriterInfo {
-    /// For big and random sized writes 
+    /// For big and random sized writes
     /// # Returns
     /// u32: how many bits we will write?
     /// `s3_once` (must be cleared before call): the max writen value
-    fn s3_long_pair_once(&self, s3_once: &mut Vec<u64>, _rnd: &mut dyn RngMinimal) -> u32 {
+    fn s3_long_pair_once(
+        &self,
+        s3_once: &mut Vec<u64>,
+        _rnd: &mut dyn RngMinimal,
+    ) -> u32 {
         let (bits, s3_once_u64) = self.bits_s3_pair_once();
         s3_once.push(s3_once_u64);
         bits as u32
     }
 
-    /// Returns the result of `(bits_once(), s3_once())` 
+    /// Returns the result of `(bits_once(), s3_once())`
     fn bits_s3_pair_once(&self) -> (u8, u64) {
         (self.bits_once(), self.s3_once())
     }
@@ -39,7 +40,11 @@ pub trait S3Writer<W>: S3WriterInfo {
 
     /// # Return
     /// * Was something written?
-    fn write_full(&mut self, reader: &mut S3BitReader, w: &mut W) -> Result<bool, Self::Error> {
+    fn write_full(
+        &mut self,
+        reader: &mut S3BitReader,
+        w: &mut W,
+    ) -> Result<bool, Self::Error> {
         if reader.need_fill() {
             Ok(false)
         } else {
@@ -57,7 +62,12 @@ pub trait S3WriterRand<W, Rng>: S3WriterInfo {
 
     /// # Return
     /// * Was something written?
-    fn write_full(&mut self, reader: &mut S3BitReader, w: &mut W, rng: &mut Rng) -> Result<bool, Self::Error> {
+    fn write_full(
+        &mut self,
+        reader: &mut S3BitReader,
+        w: &mut W,
+        rng: &mut Rng,
+    ) -> Result<bool, Self::Error> {
         if reader.need_fill() {
             Ok(false)
         } else {
@@ -70,10 +80,11 @@ pub trait S3WriterRand<W, Rng>: S3WriterInfo {
     fn write(&mut self, x: u64, w: &mut W, rng: &mut Rng) -> Result<(), Self::Error>;
 
     fn write_fake(&mut self, w: &mut W, rng: &mut Rng) -> Result<(), Self::Error>
-    where Rng: RngMinimal
+    where
+        Rng: RngMinimal,
     {
         let x = rng.r64_range_excl(0..self.s3_once());
-        self.write(x , w, rng)
+        self.write(x, w, rng)
     }
 }
 
@@ -91,7 +102,9 @@ impl<T: S3WriterInfo> S3WriterInfo for S3WriterRandWrap<T> {
     }
 }
 
-impl<W, Rng, Err, T: S3Writer<W, Error = Err>> S3WriterRand<W, Rng> for S3WriterRandWrap<T> {
+impl<W, Rng, Err, T: S3Writer<W, Error = Err>> S3WriterRand<W, Rng>
+    for S3WriterRandWrap<T>
+{
     type Error = Err;
 
     fn write(&mut self, x: u64, w: &mut W, _: &mut Rng) -> Result<(), Self::Error> {
@@ -106,7 +119,7 @@ pub trait RngMinimal {
     fn r32(&mut self) -> u32;
     fn r64(&mut self) -> u64;
 
-    fn r8_range(&mut self, range: std::ops::RangeInclusive<u8>) -> u8;    
+    fn r8_range(&mut self, range: std::ops::RangeInclusive<u8>) -> u8;
     fn r64_range_excl(&mut self, range: std::ops::Range<u64>) -> u64;
 
     /// Return random value in '0'..='9'
@@ -131,7 +144,7 @@ impl RngMinimal for rand::rngs::ThreadRng {
     fn r8_range(&mut self, range: std::ops::RangeInclusive<u8>) -> u8 {
         self.random_range(range)
     }
-    
+
     fn r64_range_excl(&mut self, range: std::ops::Range<u64>) -> u64 {
         self.random_range(range)
     }
@@ -149,7 +162,10 @@ pub struct S3BitReader {
 }
 
 impl S3BitReader {
-    pub fn new<R: ReadIO, Rng: RngMinimal>(r: &mut R, rng: &mut Rng) -> Result<Self, std::io::Error> {
+    pub fn new<R: ReadIO, Rng: RngMinimal>(
+        r: &mut R,
+        rng: &mut Rng,
+    ) -> Result<Self, std::io::Error> {
         Ok(Self {
             buf: S3BitBufReader::new(r)?,
             rng_buf: RngBuf::new(rng),
@@ -163,7 +179,7 @@ impl S3BitReader {
     pub fn need_fill(&self) -> bool {
         self.max_written_value == 0
     }
-    
+
     pub fn is_eof(&self) -> bool {
         self.eof_stream
     }
@@ -217,14 +233,17 @@ impl S3BitReader {
         }
     }
 
-    pub fn fill_buf<R: ReadIO + ?Sized>(&mut self, r: &mut R) -> Result<(), std::io::Error> {
+    pub fn fill_buf<R: ReadIO + ?Sized>(
+        &mut self,
+        r: &mut R,
+    ) -> Result<(), std::io::Error> {
         self.buf.fill(r)
     }
 
     pub fn fill_rng<R: RngMinimal + ?Sized>(&mut self, rng: &mut R) {
         self.rng_buf.fill(rng)
     }
-       
+
     pub fn fill(&mut self, chunk_sz: u8) -> bool {
         debug_assert!(chunk_sz <= 64);
 
@@ -234,10 +253,13 @@ impl S3BitReader {
 
         let (mut bits, real_sz) = self.buf.try_take_bits(chunk_sz);
         if real_sz != chunk_sz {
-            assert!(self.buf.is_reader_eof(), "seems like you forget to fill readder buffer");
+            assert!(
+                self.buf.is_reader_eof(),
+                "seems like you forget to fill readder buffer"
+            );
             debug_assert!(chunk_sz > real_sz);
 
-            // TODO: because of it we will write one chunk bits more ... 
+            // TODO: because of it we will write one chunk bits more ...
             //       (first time we get not full chunk (it's ok) & second time we literally take empty chunk)
             if real_sz == 0 {
                 self.eof_stream = true;
@@ -256,9 +278,7 @@ impl S3BitReader {
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-pub trait S3ChunkWriter {
-
-}
+pub trait S3ChunkWriter {}
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
@@ -277,14 +297,12 @@ pub struct S3FillResult {
 }
 
 impl<'x, R: ReadIO, W: WriteExt, Rng: RngMinimal> S3Full<'x, R, W, Rng> {
-    pub fn new(r: &'x mut R, w: &'x mut W, rng: &'x mut Rng) -> Result<Self, std::io::Error> {
-        Ok(Self {
-            bit_r: S3BitReader::new(r, rng)?,
-            r,
-            w,
-            rng,
-            chunk_sz: None,
-        })
+    pub fn new(
+        r: &'x mut R,
+        w: &'x mut W,
+        rng: &'x mut Rng,
+    ) -> Result<Self, std::io::Error> {
+        Ok(Self { bit_r: S3BitReader::new(r, rng)?, r, w, rng, chunk_sz: None })
     }
 
     #[inline(always)]
@@ -310,12 +328,17 @@ impl<'x, R: ReadIO, W: WriteExt, Rng: RngMinimal> S3Full<'x, R, W, Rng> {
         self.chunk_sz = Some(chunk_sz)
     }
 
-    pub fn write_s3<S3W>(&mut self, s3w: &mut S3W, fake: bool) -> Result<bool, std::io::Error>
-    where S3W: S3WriterRand<W, Rng, Error = std::io::Error> + ?Sized
+    pub fn write_s3<S3W>(
+        &mut self,
+        s3w: &mut S3W,
+        fake: bool,
+    ) -> Result<bool, std::io::Error>
+    where
+        S3W: S3WriterRand<W, Rng, Error = std::io::Error> + ?Sized,
     {
         self.bit_r.fill_buf(self.r)?;
         self.bit_r.fill_rng(self.rng);
-        
+
         if let Some(chunk_sz) = self.chunk_sz {
             if self.bit_r.fill(chunk_sz) {
                 self.chunk_sz = None;
@@ -330,7 +353,7 @@ impl<'x, R: ReadIO, W: WriteExt, Rng: RngMinimal> S3Full<'x, R, W, Rng> {
             s3w.write_fake(self.w, self.rng)?;
             return Ok(true)
         }
-        
+
         if fake {
             s3w.write_fake(self.w, self.rng)?;
         } else {
@@ -378,8 +401,14 @@ impl<'a, R: ReadIO> HiderByteReader for S3HiderBytesPair<'a, R> {
         Ok(self.take_bits(max_s3))
     }
 
-    fn get_s3_bytes_rng_padding<Rng>(&mut self, max_s3: u64, rng: &mut Rng) -> std::io::Result<u64>
-    where Rng: crate::text::s3::RngMinimal {
+    fn get_s3_bytes_rng_padding<Rng>(
+        &mut self,
+        max_s3: u64,
+        rng: &mut Rng,
+    ) -> std::io::Result<u64>
+    where
+        Rng: crate::text::s3::RngMinimal,
+    {
         self.bit_r.fill_rng(rng);
         self.fill(max_s3)?;
 
@@ -406,7 +435,7 @@ impl RngBuf {
         };
         Self { buf }
     }
-    
+
     #[inline]
     pub fn fill<R: RngMinimal + ?Sized>(&mut self, rng: &mut R) {
         if self.buf.bit_rest >= S3BitBuf::HALF_SIZE {
@@ -416,12 +445,12 @@ impl RngBuf {
         let r_bits = rng.r64();
         self.buf.fill(r_bits, S3BitBuf::HALF_SIZE);
     }
-    
+
     #[inline]
     pub fn r_bits(&mut self, n: u8) -> u64 {
         self.buf.take_bits(n)
     }
-    
+
     #[inline]
     pub fn concat(&mut self, bits: u64, bits_n: u8, more_n: u8) -> u64 {
         bits | (self.r_bits(more_n) << bits_n)
@@ -439,7 +468,7 @@ impl S3BitBufReader {
         const BUF_SZ: usize = 8 * 2;
         let mut byte_buf = [0u8; BUF_SZ];
         let mut bytes_readed = 0;
-        
+
         loop {
             let readed = r.read(&mut byte_buf[bytes_readed..])?;
             bytes_readed += readed;
@@ -463,14 +492,14 @@ impl S3BitBufReader {
             bit_rest: bytes_readed as u8 * 8,
         };
 
-        Ok(Self {
-            buf,
-            reader_eof: bytes_readed < BUF_SZ
-        })
+        Ok(Self { buf, reader_eof: bytes_readed < BUF_SZ })
     }
 
     #[inline]
-    pub fn fill<R: std::io::Read + ?Sized>(&mut self, r: &mut R) -> Result<(), std::io::Error> {
+    pub fn fill<R: std::io::Read + ?Sized>(
+        &mut self,
+        r: &mut R,
+    ) -> Result<(), std::io::Error> {
         if self.reader_eof {
             return Ok(())
         }
@@ -480,7 +509,7 @@ impl S3BitBufReader {
 
         let mut byte_buf = [0u8; 8];
         let mut bytes_readed = 0;
-        
+
         loop {
             let readed = r.read(&mut byte_buf[bytes_readed..])?;
             bytes_readed += readed;
@@ -513,7 +542,6 @@ impl S3BitBufReader {
     }
 }
 
-
 #[derive(Debug)]
 pub struct S3BitBuf {
     lower_bits: u64,
@@ -524,7 +552,7 @@ pub struct S3BitBuf {
 impl S3BitBuf {
     const HALF_SIZE: u8 = 64;
     const FULL_SIZE: u8 = Self::HALF_SIZE * 2;
-    
+
     const MASK: u64 = !0;
 
     #[inline]
@@ -538,9 +566,10 @@ impl S3BitBuf {
         if Self::FULL_SIZE < self.bit_rest + n {
             return
         }
-        
+
         let bits_lower_part = bits.unbounded_shl(self.bit_rest as u32);
-        let bits_upper_part = bits.unbounded_shr((S3BitBuf::HALF_SIZE - self.bit_rest) as u32);
+        let bits_upper_part =
+            bits.unbounded_shr((S3BitBuf::HALF_SIZE - self.bit_rest) as u32);
 
         self.lower_bits |= bits_lower_part;
         self.upper_bits |= bits_upper_part;
@@ -553,7 +582,7 @@ impl S3BitBuf {
         if self.bit_rest < n {
             let ret = self.lower_bits;
             let n_ret = self.bit_rest;
-            
+
             self.lower_bits = 0;
             self.bit_rest = 0;
 
@@ -566,7 +595,9 @@ impl S3BitBuf {
     #[inline]
     pub fn take_bits(&mut self, n: u8) -> u64 {
         debug_assert!(self.bit_rest >= n);
-        if n == 0 { return 0 }
+        if n == 0 {
+            return 0
+        }
 
         let mask = Self::MASK >> (64 - n);
         let ret = self.lower_bits & mask;
@@ -591,7 +622,11 @@ pub trait S3Reader<R>: S3WriterInfo {
 
     /// # Return
     /// * Was something read?
-    fn read_full(&mut self, writer: &mut S3BitWriter, r: &mut R) -> Result<bool, Self::Error> {
+    fn read_full(
+        &mut self,
+        writer: &mut S3BitWriter,
+        r: &mut R,
+    ) -> Result<bool, Self::Error> {
         if writer.need_fill() {
             Ok(false)
         } else {
@@ -619,12 +654,7 @@ pub struct S3FullReader<'x, R, W: ?Sized> {
 
 impl<'x, R: ReadIO, W: WriteIO> S3FullReader<'x, R, W> {
     pub fn new(r: &'x mut StrReadWraper<R>, w: &'x mut W) -> Self {
-        Self {
-            bit_w: S3BitWriter::new(),
-            r,
-            w,
-            chunk_sz: None,
-        }
+        Self { bit_w: S3BitWriter::new(), r, w, chunk_sz: None }
     }
 
     #[inline(always)]
@@ -655,8 +685,13 @@ impl<'x, R: ReadIO, W: WriteIO> S3FullReader<'x, R, W> {
         self.chunk_sz = Some(chunk_sz)
     }
 
-    pub fn read_s3<S3R>(&mut self, s3r: &mut S3R, fake: bool) -> Result<bool, std::io::Error>
-    where S3R: S3Reader<StrReadWraper<R>, Error = std::io::Error> + ?Sized
+    pub fn read_s3<S3R>(
+        &mut self,
+        s3r: &mut S3R,
+        fake: bool,
+    ) -> Result<bool, std::io::Error>
+    where
+        S3R: S3Reader<StrReadWraper<R>, Error = std::io::Error> + ?Sized,
     {
         if self.bit_w.is_eof() {
             return Ok(true)
@@ -671,7 +706,7 @@ impl<'x, R: ReadIO, W: WriteIO> S3FullReader<'x, R, W> {
             //     return Err(std::io::Error::other("You cannot fill while chunk is needed!"));
             // }
         }
-        
+
         let mut try_fill = false;
         let mut is_eof = false;
         if self.r.wrap_mut().peak(0)?.is_none() {
@@ -688,7 +723,7 @@ impl<'x, R: ReadIO, W: WriteIO> S3FullReader<'x, R, W> {
                 try_fill = true;
             }
         }
-        
+
         if try_fill && self.bit_w.has_chunk() {
             if let Some(bytes) = self.bit_w.try_take_chunk() {
                 self.w.write_all(&bytes.to_le_bytes())?;
@@ -697,7 +732,7 @@ impl<'x, R: ReadIO, W: WriteIO> S3FullReader<'x, R, W> {
 
         if is_eof || self.r.wrap_mut().is_eof() {
             let (bytes, bits) = self.bit_w.take_on_eof();
-            
+
             let bytes = &bytes.to_le_bytes() as &[u8];
             let bytes = &bytes[..bits as usize / 8];
             self.w.write_all(bytes)?;
@@ -720,22 +755,18 @@ pub struct S3BitWriter {
 impl S3BitWriter {
     pub fn new() -> Self {
         Self {
-            buf: S3BitBuf {
-                lower_bits: 0,
-                upper_bits: 0,
-                bit_rest: 0,
-            },
+            buf: S3BitBuf { lower_bits: 0, upper_bits: 0, bit_rest: 0 },
             bits_read: 0,
             max_read_value: 0,
             chunk_sz: 0,
             is_eof: false,
         }
-    }    
+    }
 
     pub fn need_fill(&self) -> bool {
         self.max_read_value == 0
     }
-    
+
     pub fn is_eof(&self) -> bool {
         self.is_eof
     }
@@ -783,21 +814,21 @@ impl S3BitWriter {
     pub fn has_chunk(&self) -> bool {
         !self.is_eof && self.buf.bit_rest >= 64
     }
-    
+
     #[inline(always)]
     pub fn try_take_chunk(&mut self) -> Option<u64> {
-        self.has_chunk().then(||self.buf.take_bits(64))
+        self.has_chunk().then(|| self.buf.take_bits(64))
     }
-    
+
     /// # Paincs
-    /// * if `self.has_chunk()` 
+    /// * if `self.has_chunk()`
     /// # Returns
     /// `(rest_bits, amount_of_bits)`
     pub fn take_on_eof(&mut self) -> (u64, u8) {
         let rest = self.buf.bit_rest;
         let is_eof = self.is_eof;
         self.is_eof = true;
-        
+
         if is_eof || rest == 0 {
             return (0, 0);
         }
@@ -805,7 +836,7 @@ impl S3BitWriter {
         if rest > 64 {
             panic!("You cannot `take_on_eof` when there still is a full chunk");
         }
-        
+
         // if rest % 8 != 0 {
         //     panic!("You cannot `take_on_eof` with not an integer number of bytes");
         // }
@@ -833,12 +864,14 @@ mod tests {
         }
         impl std::io::Read for Reader {
             fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                if buf.is_empty() { return Ok(0) }
+                if buf.is_empty() {
+                    return Ok(0)
+                }
 
                 let vec_sz = self.vec.len();
                 let rest = vec_sz - self.ptr;
                 let sz = if rest <= buf.len() {
-                    rest.min(3)  
+                    rest.min(3)
                 } else {
                     buf.len().min(3)
                 };
@@ -855,9 +888,8 @@ mod tests {
 
         let mut reader = Reader {
             vec: vec![
-                0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x11, 0x0F, 0x01,
-                0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x21, 0x22,
-                0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F, 0x55, 0x77,
+                0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x11, 0x0F, 0x01, 0x2A, 0x2B, 0x2C, 0x2D,
+                0x2E, 0x2F, 0x21, 0x22, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F, 0x55, 0x77,
                 0x30, 0x31, 0x32, 0x33, 0x34,
             ],
             ptr: 0,

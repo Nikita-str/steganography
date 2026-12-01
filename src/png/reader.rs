@@ -7,11 +7,7 @@ pub struct DeltaByteReader {
 }
 impl DeltaByteReader {
     pub fn new(bits_per_pixel_chan: u8) -> Self {
-        Self {
-            cur_bit: 0,
-            cur_byte: 0,
-            bits_per_pixel_chan,
-        }
+        Self { cur_bit: 0, cur_byte: 0, bits_per_pixel_chan }
     }
 
     #[inline]
@@ -25,7 +21,7 @@ impl DeltaByteReader {
         self.cur_byte = (delta << self.cur_bit) | self.cur_byte;
         self.cur_bit += self.bits_per_pixel_chan;
     }
-    
+
     #[inline]
     pub fn is_next_done(&self) -> bool {
         self.cur_bit >= 8
@@ -38,10 +34,10 @@ impl DeltaByteReader {
         self.cur_byte = 0;
         ret
     }
-    
+
     #[inline]
     pub fn take_if_next_done(&mut self) -> Option<u8> {
-        self.is_next_done().then(||self.take_next())
+        self.is_next_done().then(|| self.take_next())
     }
 }
 
@@ -87,7 +83,7 @@ impl DeltaByteMsgReader {
     pub fn is_finished(&self) -> bool {
         self.msg.is_some() && self.index_write >= self.msg_size
     }
-    
+
     #[inline(always)]
     pub fn take_msg(self) -> Option<Vec<u8>> {
         self.msg
@@ -97,7 +93,9 @@ impl DeltaByteMsgReader {
         self.reader.update_byte(pixel_a, pixel_b);
         if let Some(byte) = self.reader.take_if_next_done() {
             match MsgType::try_from_u8(byte) {
-                Some(ty) => { self.ty = Some(ty); }
+                Some(ty) => {
+                    self.ty = Some(ty);
+                }
                 _ => return Err(Error::InvalidMsgTypeByte(byte)),
             }
             return Ok(true)
@@ -120,7 +118,7 @@ impl DeltaByteMsgReader {
         }
         false
     }
-    
+
     #[allow(unused)]
     pub fn read_msg(&mut self, pixel_a: u8, pixel_b: u8) -> bool {
         self.reader.update_byte(pixel_a, pixel_b);
@@ -128,28 +126,41 @@ impl DeltaByteMsgReader {
         if let Some(byte) = self.reader.take_if_next_done() {
             self.msg.as_mut().unwrap().push(byte);
             self.index_write += 1;
-            if self.index_write >= self.msg_size { return true }
+            if self.index_write >= self.msg_size {
+                return true
+            }
         }
 
         false
     }
 
-    pub fn read(&mut self, chan_pair_iter: impl IntoIterator<Item = (u8, u8)>) -> Result<()> {
+    pub fn read(
+        &mut self,
+        chan_pair_iter: impl IntoIterator<Item = (u8, u8)>,
+    ) -> Result<()> {
         let mut chan_pair_iter = chan_pair_iter.into_iter();
 
         if self.need_read_ty() {
             loop {
-                let Some((pixel_a, pixel_b)) = chan_pair_iter.next() else { break };
-                if self.read_ty(pixel_a, pixel_b)? { break }
+                let Some((pixel_a, pixel_b)) = chan_pair_iter.next() else {
+                    break
+                };
+                if self.read_ty(pixel_a, pixel_b)? {
+                    break
+                }
             }
-        } 
+        }
 
         if self.need_read_len() {
             loop {
-                let Some((pixel_a, pixel_b)) = chan_pair_iter.next() else { break };
-                if self.read_len(pixel_a, pixel_b) { break }
+                let Some((pixel_a, pixel_b)) = chan_pair_iter.next() else {
+                    break
+                };
+                if self.read_len(pixel_a, pixel_b) {
+                    break
+                }
             }
-        } 
+        }
 
         if self.need_read_msg() {
             let msg = self.msg.as_mut().unwrap();
@@ -162,7 +173,9 @@ impl DeltaByteMsgReader {
                 if let Some(byte) = self.reader.take_if_next_done() {
                     msg.push(byte);
                     self.index_write += 1;
-                    if self.index_write >= self.msg_size { break }
+                    if self.index_write >= self.msg_size {
+                        break
+                    }
                 }
             }
         }

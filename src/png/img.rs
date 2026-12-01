@@ -1,6 +1,7 @@
-use std::{borrow::Cow, path::Path};
-use image::{ImageReader, RgbImage};
 use crate::{Error, Result};
+use image::{ImageReader, RgbImage};
+use std::borrow::Cow;
+use std::path::Path;
 
 pub struct Img<AsPath: AsRef<Path>> {
     pub img: RgbImage,
@@ -14,15 +15,12 @@ impl<AsPath: AsRef<Path>> Img<AsPath> {
             .expect("expected valid img")
             .into_rgb8();
 
-        Self {
-            img,
-            path,
-        }
+        Self { img, path }
     }
 
     pub fn save_img_by_path(&self, path: &str) -> Result<()> {
         let save_result = self.img.save_with_format(&path, image::ImageFormat::Png);
-        save_result.map_err(|err|Error::ImageSave(Box::new(err)))
+        save_result.map_err(|err| Error::ImageSave(Box::new(err)))
     }
     pub fn save_img(&self, paths: &ImgPaths, index: usize) -> Result<()> {
         let path = paths.modified_path(index, &self.path)?;
@@ -54,7 +52,11 @@ impl ImgPaths {
         self.paths.is_empty()
     }
 
-    pub fn modified_path(&self, index: usize, img_path: impl AsRef<Path>) -> Result<Cow<'_, str>> {
+    pub fn modified_path(
+        &self,
+        index: usize,
+        img_path: impl AsRef<Path>,
+    ) -> Result<Cow<'_, str>> {
         if let Some(path) = self.paths.get(index) {
             return Ok(Cow::Borrowed(path))
         }
@@ -68,5 +70,5 @@ impl ImgPaths {
         path.push_str("_mod.png");
 
         Ok(Cow::Owned(path))
-    }    
+    }
 }

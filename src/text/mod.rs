@@ -1,24 +1,24 @@
+use rand::Rng;
+use rand::rngs::ThreadRng;
 use std::borrow::Cow;
 use std::str::Chars;
-use rand::rngs::ThreadRng;
-use rand::Rng;
 
 use crate::reader::ConstBytesReader;
 use crate::writer::IterByteWriter;
 use crate::{Error, Result};
 
-pub mod s3;
-pub mod s3_rw_ty;
 pub mod id;
 pub mod num;
-pub mod time;
 pub mod price;
+pub mod s3;
+pub mod s3_rw_ty;
+pub mod time;
 pub mod txt_enum;
 pub mod txt_unique_set;
 // TODO: mail (especially temp mails -- the existence of a mail in tmp-mail domains is stored for a short time)
 
-pub mod str_writer;
 pub mod str_reader;
+pub mod str_writer;
 
 // TODO: code (rust, python)
 pub mod csv;
@@ -43,21 +43,17 @@ impl RepeatConstTypo {
 }
 impl RepeatTypo for RepeatConstTypo {
     fn next_typo(&mut self, cur: char, next: char) -> char {
-        if cur == next  { 
-            if self.a == next {
-                self.b
-            } else {
-                self.a
-            }
-        } else { 
-            cur 
+        if cur == next {
+            if self.a == next { self.b } else { self.a }
+        } else {
+            cur
         }
     }
 }
 
 pub struct RepeatCharHider<'s, Typo> {
     pub initial: Cow<'s, str>,
-    /// should be >= 5 
+    /// should be >= 5
     pub bit_freq: usize,
     pub msg: Cow<'s, [u8]>,
     pub typo: Typo,
@@ -97,10 +93,16 @@ impl<'s, Typo: RepeatTypo> RepeatCharHider<'s, Typo> {
         ret.push(next_char);
     }
 
-    fn write_bit_1(ret: &mut String, rng: &mut ThreadRng, mut char_iter: &mut Chars, typo: &mut Typo, bit_freq: usize) -> bool {
+    fn write_bit_1(
+        ret: &mut String,
+        rng: &mut ThreadRng,
+        mut char_iter: &mut Chars,
+        typo: &mut Typo,
+        bit_freq: usize,
+    ) -> bool {
         let skip = rng.random_range(0..(bit_freq - 1));
         Self::skip(&mut char_iter, skip, ret);
-        
+
         let (Some(char), Some(next_char)) = (char_iter.next(), char_iter.next()) else {
             return true
         };
@@ -126,17 +128,17 @@ impl<'s, Typo: RepeatTypo> RepeatCharHider<'s, Typo> {
         let mut bit_reader = IterByteWriter::new(self.msg.iter().copied(), 1);
         macro_rules! err_not_enough_size {
             () => {
-                Err(Error::NotEnoughSizeOfInit(
-                    bit_reader.take_iter().count() + 1
-                ))
+                Err(Error::NotEnoughSizeOfInit(bit_reader.take_iter().count() + 1))
             };
         }
 
         loop {
-            if bit_reader.is_done() { break }
+            if bit_reader.is_done() {
+                break
+            }
 
             let mut bit = false;
-            bit_reader.write_bits(|x|{
+            bit_reader.write_bits(|x| {
                 bit = x > 0;
                 true
             });
@@ -158,7 +160,7 @@ impl<'s, Typo: RepeatTypo> RepeatCharHider<'s, Typo> {
         }
 
         // push others chars (without errors? we already know that text is ended, so we can make some errors)
-        char_iter.for_each(|c|ret.push(c));
+        char_iter.for_each(|c| ret.push(c));
 
         Ok(ret)
     }
@@ -167,7 +169,7 @@ impl<'s, Typo: RepeatTypo> RepeatCharHider<'s, Typo> {
 pub struct RepeatCharRevealer<'s> {
     pub initial: Cow<'s, str>,
     pub modified: Cow<'s, str>,
-    /// should be >= 5 
+    /// should be >= 5
     pub bit_freq: usize,
     pub with_header: bool, // TODO: if true => header contains bit_freq & ?len?
 }
@@ -182,7 +184,9 @@ impl<'s> RepeatCharRevealer<'s> {
         'one_bit_chunk: loop {
             macro_rules! take_next_and_handle_err {
                 ($a: ident, $b: ident) => {
-                    let Some($b) = mod_iter.next() else { break 'one_bit_chunk };
+                    let Some($b) = mod_iter.next() else {
+                        break 'one_bit_chunk
+                    };
                     let Some($a) = init_iter.next() else {
                         return Err(Error::InconsistentInitText)
                     };
@@ -205,7 +209,9 @@ impl<'s> RepeatCharRevealer<'s> {
             // stay on pos before potential duplicate that signed the end
             for _ in chunk_index..self.bit_freq {
                 take_next_and_handle_err!(a, b);
-                if a != b { break 'one_bit_chunk }
+                if a != b {
+                    break 'one_bit_chunk
+                }
             }
 
             if let Some(byte) = reader.try_take_next_le_byte(bit) {
@@ -281,19 +287,19 @@ mod tests {
             ("x".repeat(16_500), "вот и хорошо, вот и баиньки", 42),
         ];
 
-        for (init, msg, bit_freq) in init_msg_pairs {        
+        for (init, msg, bit_freq) in init_msg_pairs {
             let typo = RepeatConstTypo::new('.', ' ');
             let hider = RepeatCharHider::new_ref(&init, msg.as_bytes(), bit_freq, typo);
-            
+
             let output = hider.hide()?;
-            
+
             let revealer = RepeatCharRevealer {
                 initial: Cow::Borrowed(&init),
                 modified: Cow::Borrowed(&output),
                 bit_freq: bit_freq,
                 with_header: false,
             };
-            
+
             let msg_get = revealer.reveal()?;
             let msg_get = String::from_utf8(msg_get).unwrap();
             assert_eq!(msg_get, msg);

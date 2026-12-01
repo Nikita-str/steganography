@@ -1,0 +1,21 @@
+# Use `cargo +nightly fmt` for fmt
+
+edition = "2024"
+merge_derives = false
+newline_style = "Windows"
+match_arm_leading_pipes = "Preserve"
+max_width = 90
+use_small_heuristics = "Max"
+struct_lit_width = 60
+# struct_variant_width = 80
+single_line_let_else_max_width = 60
+single_line_if_else_max_width = 60
+# fn_call_width = 70
+chain_width = 70
+
+# non-stable:
+imports_granularity = "Module"
+comment_width = 90
+trailing_semicolon = false
+# where_single_line = true
+empty_item_single_line = true

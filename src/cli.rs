@@ -2,16 +2,16 @@ use std::borrow::Cow;
 
 use clap::{Parser, Subcommand};
 
-use steganography::prelude::*;
-use steganography::png::algo as algo;
+use steganography::png::algo;
 use steganography::png::prelude::*;
+use steganography::prelude::*;
 use steganography::text::RepeatConstTypo;
 
 // TODO: text in code comment
 // TODO: .webp
 // TODO: alpha channel : ignore?
 
-// TODO: chacha8rng for noise 
+// TODO: chacha8rng for noise
 
 #[derive(Parser, Debug)]
 pub struct Cli {
@@ -25,16 +25,15 @@ pub enum CliCmd {
     TxtCmd(TxtArgs),
 
     #[command(name = "pic")]
-    PicCmd (PicArgs),
+    PicCmd(PicArgs),
 }
-
 
 #[derive(Parser, Debug)]
 pub struct TxtArgs {
     #[arg(long = "init")]
     /// Initial text. Can be text, or txt file (add prefix `file:` then).
     init: Msg,
-    
+
     #[command(subcommand)]
     pub cmd: TxtCmd,
 }
@@ -46,7 +45,7 @@ pub enum TxtCmd {
         #[arg(long = "msg")]
         /// Message that will be hidden.
         msg: Msg,
-        
+
         #[arg(long = "mod")]
         /// Where save hidden message.
         modified: Option<String>,
@@ -73,7 +72,7 @@ pub enum TxtCmd {
         #[arg(long = "freq")]
         /// Frequency of a repeat typo.
         bit_freq: usize,
-        
+
         #[command(flatten)]
         save: SaveArg,
     },
@@ -86,7 +85,6 @@ pub struct PicArgs {
 
     #[command(subcommand)]
     pub cmd: PicCmd,
-
     // TODO: reordering of pixels
 }
 
@@ -96,29 +94,29 @@ pub enum PicCmd {
     /// Hide a message into `.png`s by using delta of initial & modified(will be created) pictures
     DeltaHide {
         #[arg(long)]
-        /// Message that is transmitted (if it is a file, add preffix: `file:`). 
+        /// Message that is transmitted (if it is a file, add preffix: `file:`).
         /// It's better if the message encrypted before steganography.
         msg: Msg,
-            
+
         #[command(flatten)]
         arg: DeltaArg,
     },
-    
+
     #[command(name = "png-delta-reveal", aliases = &["png-dr", "png-d="])]
     /// Reveal a message from `.png`s by using delta of initial & modified pictures
     DeltaReveal {
         #[command(flatten)]
         save: SaveArg,
-        
+
         #[command(flatten)]
         arg: DeltaArg,
     },
-    
+
     #[command(name = "png-avg-sum-hide", aliases = &["png-sumh", "png-sum+"])]
     /// Hide a message into `.png`'s by using avg sum of initial images (modified will be created)
     AvgSumHide {
         #[arg(long)]
-        /// Message that is transmitted (if it is a file, add preffix: `file:`). 
+        /// Message that is transmitted (if it is a file, add preffix: `file:`).
         /// It's better if the message encrypted before steganography.
         msg: Msg,
 
@@ -131,7 +129,6 @@ pub enum PicCmd {
         /// Size of a chunk.
         /// Max value is 64.
         chunk_size: u8,
-
         // TODO: strategy : rand / the same / etc
     },
 
@@ -141,12 +138,12 @@ pub enum PicCmd {
         #[command(flatten)]
         save: SaveArg,
     },
-    
+
     #[command(name = "png-less-hide", aliases = &["png-lh", "png-l+"])]
     /// Hide a message into `.png`'s by using less significant bits of pixel channels in initial images (modified will be created)
     LessSignificantHide {
         #[arg(long)]
-        /// Message that is transmitted (if it is a file, add preffix: `file:`). 
+        /// Message that is transmitted (if it is a file, add preffix: `file:`).
         /// It's better if the message encrypted before steganography.
         msg: Msg,
 
@@ -159,7 +156,7 @@ pub enum PicCmd {
         /// Make image grayscaled (density is 3 times less).
         gray: bool,
     },
-    
+
     #[command(name = "png-less-reveal", aliases = &["png-lr", "png-l="])]
     /// Reveal a message into `.png`'s by using less significant bits of pixel channels
     LessSignificantReveal {
@@ -171,7 +168,7 @@ pub enum PicCmd {
 #[derive(Parser, Debug)]
 pub struct DeltaArg {
     #[arg(long = "bits", default_value_t = 1)]
-    /// Bits per pixel channel. (Preferably 1 or 2). 
+    /// Bits per pixel channel. (Preferably 1 or 2).
     /// Not allowed to be more than 4.
     pub bits_per_pixel_chan: u8,
 }
@@ -179,7 +176,7 @@ pub struct DeltaArg {
 #[derive(Parser, Debug)]
 pub struct SaveArg {
     #[arg(long)]
-    /// If message is not a text, but is a file, then it will be saved to this path. 
+    /// If message is not a text, but is a file, then it will be saved to this path.
     /// Otherwise into default: `file.bin`
     save: Option<String>,
 }
@@ -194,7 +191,7 @@ pub struct Info {
     #[arg(long = "init", value_delimiter = ',')]
     /// Paths of initial .png
     pub initial_img: Option<Vec<String>>,
-    
+
     #[arg(long = "mod", value_delimiter = ',')]
     /// Paths of modified .png
     pub modified_img: Option<Vec<String>>,
@@ -217,7 +214,10 @@ impl Cli {
         Ok(modified_img)
     }
 
-    fn check_consist_len(initial_img: &Vec<String>, modified_img: &Option<Vec<String>>) -> Result<()> {
+    fn check_consist_len(
+        initial_img: &Vec<String>,
+        modified_img: &Option<Vec<String>>,
+    ) -> Result<()> {
         if let Some(modified_img) = modified_img {
             if modified_img.len() != initial_img.len() {
                 return Err(Error::InconsistModLen)
@@ -231,7 +231,7 @@ impl TryFrom<PicArgs> for algo::DeltaHider {
     type Error = steganography::Error;
 
     fn try_from(args: PicArgs) -> Result<Self> {
-        if let PicCmd::DeltaHide { msg, arg }  = args.cmd {
+        if let PicCmd::DeltaHide { msg, arg } = args.cmd {
             let (msg, ty) = msg.into_pair()?;
             let initial_img = Cli::check_init_img(args.info.initial_img)?;
             Cli::check_consist_len(&initial_img, &args.info.modified_img)?;
@@ -249,7 +249,9 @@ impl TryFrom<PicArgs> for algo::DeltaHider {
                 ty,
             })
         } else {
-            Err(Error::Other("Cannot convert into args: command is not a delta hide.".into()))
+            Err(Error::Other(
+                "Cannot convert into args: command is not a delta hide.".into(),
+            ))
         }
     }
 }
@@ -272,7 +274,9 @@ impl TryFrom<PicArgs> for algo::AvgSumHider {
                 ty,
             })
         } else {
-            Err(Error::Other("Cannot convert into args: command is not an avg sum hide.".into()))
+            Err(Error::Other(
+                "Cannot convert into args: command is not an avg sum hide.".into(),
+            ))
         }
     }
 }
@@ -285,7 +289,7 @@ impl TryFrom<PicArgs> for algo::DeltaRevealer {
             let initial_img = Cli::check_init_img(args.info.initial_img)?;
             Cli::check_consist_len(&initial_img, &args.info.modified_img)?;
             let modified_img = Cli::check_mod_img(args.info.modified_img)?;
-            
+
             Ok(Self {
                 initial_img,
                 modified_img,
@@ -293,7 +297,9 @@ impl TryFrom<PicArgs> for algo::DeltaRevealer {
                 bits: arg.bits_per_pixel_chan,
             })
         } else {
-            Err(Error::Other("Cannot convert into args: command is not a delta reveal.".into()))
+            Err(Error::Other(
+                "Cannot convert into args: command is not a delta reveal.".into(),
+            ))
         }
     }
 }
@@ -305,12 +311,11 @@ impl TryFrom<PicArgs> for algo::AvgSumRevealer {
         if let PicCmd::AvgSumReveal { save } = args.cmd {
             let modified_img = Cli::check_mod_img(args.info.modified_img)?;
 
-            Ok(Self {
-                modified_img,
-                save_path: save.save,
-            })
+            Ok(Self { modified_img, save_path: save.save })
         } else {
-            Err(Error::Other("Cannot convert into args: command is not an avg sum reveal.".into()))
+            Err(Error::Other(
+                "Cannot convert into args: command is not an avg sum reveal.".into(),
+            ))
         }
     }
 }
@@ -333,7 +338,10 @@ impl TryFrom<PicArgs> for algo::LessSignHider<Vec<u8>> {
                 gray,
             })
         } else {
-            Err(Error::Other("Cannot convert into args: command is not a less significant hide.".into()))
+            Err(Error::Other(
+                "Cannot convert into args: command is not a less significant hide."
+                    .into(),
+            ))
         }
     }
 }
@@ -345,12 +353,12 @@ impl TryFrom<PicArgs> for algo::LessSignRevealer {
         if let PicCmd::LessSignificantReveal { save } = args.cmd {
             let modified_img = Cli::check_mod_img(args.info.modified_img)?;
 
-            Ok(Self {
-                modified_img,
-                save_path: save.save,
-            })
+            Ok(Self { modified_img, save_path: save.save })
         } else {
-            Err(Error::Other("Cannot convert into args: command is not a less significant reveal.".into()))
+            Err(Error::Other(
+                "Cannot convert into args: command is not a less significant reveal."
+                    .into(),
+            ))
         }
     }
 }
@@ -359,7 +367,9 @@ impl TryFrom<TxtArgs> for steganography::text::RepeatCharHider<'static, RepeatCo
     type Error = steganography::Error;
 
     fn try_from(args: TxtArgs) -> Result<Self> {
-        if let TxtCmd::RepeatHide { msg, bit_freq, typo_a, typo_b, modified: _ } = args.cmd {
+        if let TxtCmd::RepeatHide { msg, bit_freq, typo_a, typo_b, modified: _ } =
+            args.cmd
+        {
             Ok(Self {
                 initial: Cow::from(args.init.into_string()?),
                 bit_freq,
@@ -367,7 +377,9 @@ impl TryFrom<TxtArgs> for steganography::text::RepeatCharHider<'static, RepeatCo
                 typo: RepeatConstTypo::new(typo_a, typo_b),
             })
         } else {
-            Err(Error::Other("Cannot convert into args: command is not a txt repeat hide.".into()))
+            Err(Error::Other(
+                "Cannot convert into args: command is not a txt repeat hide.".into(),
+            ))
         }
     }
 }
@@ -384,7 +396,9 @@ impl TryFrom<TxtArgs> for steganography::text::RepeatCharRevealer<'static> {
                 with_header: false,
             })
         } else {
-            Err(Error::Other("Cannot convert into args: command is not a txt repeat reveal.".into()))
+            Err(Error::Other(
+                "Cannot convert into args: command is not a txt repeat reveal.".into(),
+            ))
         }
     }
 }

@@ -11,9 +11,7 @@ pub struct CsvHeaderWriter {
 
 impl CsvHeaderWriter {
     pub fn new() -> Self {
-        Self {
-            names: Vec::with_capacity(8),
-        }
+        Self { names: Vec::with_capacity(8) }
     }
 
     pub fn add_name_str(&mut self, str: &'static str) {
@@ -24,7 +22,11 @@ impl CsvHeaderWriter {
         self.names.push(Cow::Owned(str));
     }
 
-    pub fn write_header<W: WriteExt + ?Sized>(&self, w: &mut W, sep: &CsvSepInfo) -> Result<(), std::io::Error> {
+    pub fn write_header<W: WriteExt + ?Sized>(
+        &self,
+        w: &mut W,
+        sep: &CsvSepInfo,
+    ) -> Result<(), std::io::Error> {
         let mut is_first = true;
         for name in &self.names {
             if !is_first {
@@ -41,11 +43,17 @@ impl CsvHeaderWriter {
     }
 }
 
-pub struct CsvHeaderReader { len: usize }
+pub struct CsvHeaderReader {
+    len: usize,
+}
 impl CsvHeaderReader {
-    pub fn read_header<R: PeakableReadExt + ?Sized>(&self, r: &mut R, sep: &CsvSepInfo) -> Result<(), std::io::Error> {
+    pub fn read_header<R: PeakableReadExt + ?Sized>(
+        &self,
+        r: &mut R,
+        sep: &CsvSepInfo,
+    ) -> Result<(), std::io::Error> {
         for _ in 0..(self.len - 1) {
-            while r.read_char()? != sep.sep { }
+            while r.read_char()? != sep.sep {}
         }
 
         let end = sep.end.as_bytes();
@@ -54,11 +62,15 @@ impl CsvHeaderReader {
             let byte = r.read_byte()?;
             if byte == end[ind_sep] {
                 ind_sep += 1;
-                if ind_sep == end.len() { break; }
+                if ind_sep == end.len() {
+                    break;
+                }
             } else if ind_sep != 0 {
                 if end.iter().find(|&&x| x == byte).is_some() {
                     // 01012 but we have 0101[0] -> 010
-                    return Err(std::io::Error::other("CsvHeaderReader: separator with duplicated chars is not supported rn"))
+                    return Err(std::io::Error::other(
+                        "CsvHeaderReader: separator with duplicated chars is not supported rn",
+                    ))
                 } else {
                     ind_sep = 0;
                 }
@@ -78,11 +90,7 @@ pub struct CsvLineWriter<W, Rng> {
 
 impl<W: WriteExt, Rng: RngMinimal> CsvLineWriter<W, Rng> {
     pub fn new() -> Self {
-        Self {
-            cols: Vec::with_capacity(8),
-            s3: vec![1],
-            chunk_sz: vec![0],
-        }
+        Self { cols: Vec::with_capacity(8), s3: vec![1], chunk_sz: vec![0] }
     }
 
     pub fn add_column(&mut self, ty: S3TypeWriter<W, Rng>) {
@@ -104,8 +112,14 @@ impl<W: WriteExt, Rng: RngMinimal> CsvLineWriter<W, Rng> {
         self.cols.push(ty);
     }
 
-    pub fn write_line<R>(&mut self, s3full: &mut S3Full<'_, R, W, Rng>, sep: &CsvSepInfo, fake: bool) -> Result<(), std::io::Error>
-    where R: std::io::Read,
+    pub fn write_line<R>(
+        &mut self,
+        s3full: &mut S3Full<'_, R, W, Rng>,
+        sep: &CsvSepInfo,
+        fake: bool,
+    ) -> Result<(), std::io::Error>
+    where
+        R: std::io::Read,
     {
         let mut is_eof_stream = false;
         let mut chunk_ind = 0;
@@ -126,7 +140,7 @@ impl<W: WriteExt, Rng: RngMinimal> CsvLineWriter<W, Rng> {
 
             is_eof_stream = s3full.write_s3(s3w, fake || is_eof_stream)?;
         }
-        
+
         if !sep.end.is_empty() {
             s3full.writer_mut().write_str(sep.end.as_ref())?;
         }
@@ -143,11 +157,7 @@ pub struct CsvLineReader<R> {
 
 impl<R: std::io::Read> CsvLineReader<R> {
     pub fn new() -> Self {
-        Self {
-            cols: Vec::with_capacity(8),
-            s3: vec![1],
-            chunk_sz: vec![0],
-        }
+        Self { cols: Vec::with_capacity(8), s3: vec![1], chunk_sz: vec![0] }
     }
 
     pub fn add_column(&mut self, ty: S3TypeReader<R>) {
@@ -169,8 +179,14 @@ impl<R: std::io::Read> CsvLineReader<R> {
         self.cols.push(ty);
     }
 
-    pub fn read_line<W>(&mut self, s3full: &mut S3FullReader<'_, R, W>, sep: &CsvSepInfo, fake: bool) -> Result<(), std::io::Error>
-    where W: std::io::Write,
+    pub fn read_line<W>(
+        &mut self,
+        s3full: &mut S3FullReader<'_, R, W>,
+        sep: &CsvSepInfo,
+        fake: bool,
+    ) -> Result<(), std::io::Error>
+    where
+        W: std::io::Write,
     {
         let mut chunk_ind = 0;
         let mut is_first = true;
@@ -192,7 +208,7 @@ impl<R: std::io::Read> CsvLineReader<R> {
                 return Ok(())
             }
         }
-        
+
         if !sep.end.is_empty() {
             s3full.reader_mut().read_str_expect(sep.end.as_ref(), true)?;
         }
@@ -228,14 +244,18 @@ impl<W: WriteExt, Rng: RngMinimal> CsvWriter<W, Rng> {
         self.header.add_name_str(str);
         self.line.add_column(ty);
     }
-    
+
     pub fn add_column_string(&mut self, str: String, ty: S3TypeWriter<W, Rng>) {
         self.header.add_name_string(str);
         self.line.add_column(ty);
     }
 
-    pub fn write_all<R>(&mut self, s3full: &mut S3Full<'_, R, W, Rng>) -> Result<(), std::io::Error>
-    where R: std::io::Read,
+    pub fn write_all<R>(
+        &mut self,
+        s3full: &mut S3Full<'_, R, W, Rng>,
+    ) -> Result<(), std::io::Error>
+    where
+        R: std::io::Read,
     {
         self.header.write_header(s3full.writer_mut(), &self.sep)?;
 
@@ -274,8 +294,12 @@ impl<R: std::io::Read> CsvReader<R> {
         self.header.len += 1;
     }
 
-    pub fn read_all<W>(&mut self, s3full: &mut S3FullReader<'_, R, W>) -> Result<(), std::io::Error>
-    where W: std::io::Write,
+    pub fn read_all<W>(
+        &mut self,
+        s3full: &mut S3FullReader<'_, R, W>,
+    ) -> Result<(), std::io::Error>
+    where
+        W: std::io::Write,
     {
         self.header.read_header(s3full.reader_mut(), &self.sep)?;
 
@@ -295,15 +319,15 @@ impl<R: std::io::Read> CsvReader<R> {
 
 #[cfg(test)]
 mod tests {
-    use image::EncodableLayout;
-    use rand::rng;
+    use super::*;
     use crate::text::price::{FracVariation, PricePostfixInfo};
     use crate::text::s3_rw_ty::{S3CtorsRW, S3Signature, S3Type};
     use crate::text::str_reader::StrReadWraper;
     use crate::text::str_writer::WriterFmt;
     use crate::text::time::TimeFormat;
     use crate::text::txt_enum::{IsValidChar, IsValidCharEng, TxtVariation};
-    use super::*;
+    use image::EncodableLayout;
+    use rand::rng;
 
     #[allow(unused)]
     struct Rng1;
@@ -315,15 +339,15 @@ mod tests {
         fn r32(&mut self) -> u32 {
             0xFFFF_FFFF
         }
-    
+
         fn r64(&mut self) -> u64 {
             0xFFFF_FFFF_FFFF_FFFF
         }
-    
+
         fn r8_range(&mut self, range: std::ops::RangeInclusive<u8>) -> u8 {
             *range.end()
         }
-    
+
         fn r64_range_excl(&mut self, range: std::ops::Range<u64>) -> u64 {
             range.end - 1
         }
@@ -344,24 +368,29 @@ mod tests {
 
         for len in [3, 17, 25, 67, 129, 255, 997, 1023, 9999, 1024 * 25] {
             let mut v = Vec::with_capacity(len);
-            (0..len).for_each(|_|v.push(rng.r8()));
+            (0..len).for_each(|_| v.push(rng.r8()));
             tests.push(v);
         }
 
         let mut sigs = vec![];
         let mut sig1 = S3Signature::new();
         sig1.add_s3_type(S3Type::new_id(21, 2, 1));
-        sig1.add_s3_type(S3Type::new_price_float(2, 3, PricePostfixInfo::new_empty(), FracVariation::HighNum));
+        sig1.add_s3_type(S3Type::new_price_float(
+            2,
+            3,
+            PricePostfixInfo::new_empty(),
+            FracVariation::HighNum,
+        ));
         sig1.add_s3_type(S3Type::new_time(TimeFormat::HMS));
         let columns: &[_] = &["prod_id", "price", "time"];
         sigs.push((sig1, columns));
-        
+
         let mut sig2 = S3Signature::new();
         sig2.add_s3_type(S3Type::new_id(1, 1, 0));
         sig2.add_s3_type(S3Type::new_time(TimeFormat::HMS));
         let columns: &[_] = &["prod_id", "time"];
         sigs.push((sig2, columns));
-        
+
         let mut sig3 = S3Signature::new();
         sig3.add_s3_type(S3Type::new_id(13, 2, 1));
         sig3.add_s3_type(S3Type::new_time(TimeFormat::HMSMill));
@@ -370,7 +399,7 @@ mod tests {
         sig3.add_s3_type(S3Type::new_int_num(3, false));
         let columns: &[_] = &["user_id", "time_a", "time_b", "value", "amount"];
         sigs.push((sig3, columns));
-        
+
         let mut sig4 = S3Signature::new();
         sig4.add_s3_type(S3Type::new_dyn_txt_variation(1, None));
         sig4.add_s3_type(S3Type::new_dyn_txt_variation(0, None));
@@ -386,36 +415,46 @@ mod tests {
         for test in &tests {
             for (sig, columns) in &sigs {
                 let mut read = test.as_bytes();
-                
+
                 str.clear();
                 let mut str_w = WriterFmt::new(str);
 
                 let mut s3_dyn_ctors = S3CtorsRW::new();
-                s3_dyn_ctors.add_txt_var(0, txt_variation_log.clone(), IsValidChar::Eng(IsValidCharEng::new_any()));
-                s3_dyn_ctors.add_txt_var(1, txt_variation_lvl.clone(), IsValidChar::Eng(IsValidCharEng::new_any()));
+                s3_dyn_ctors.add_txt_var(
+                    0,
+                    txt_variation_log.clone(),
+                    IsValidChar::Eng(IsValidCharEng::new_any()),
+                );
+                s3_dyn_ctors.add_txt_var(
+                    1,
+                    txt_variation_lvl.clone(),
+                    IsValidChar::Eng(IsValidCharEng::new_any()),
+                );
 
                 let mut csv = CsvWriter::new_std();
-                columns.into_iter().zip(sig.iter_writers(&s3_dyn_ctors)).for_each(|(column, ty)|{
-                    csv.add_column_str(column, ty);
-                });
-                
+                columns.into_iter().zip(sig.iter_writers(&s3_dyn_ctors)).for_each(
+                    |(column, ty)| {
+                        csv.add_column_str(column, ty);
+                    },
+                );
+
                 // let mut rng = Rng1;
                 let mut s3full = S3Full::new(&mut read, &mut str_w, &mut rng).unwrap();
-                
+
                 csv.write_all(&mut s3full).unwrap();
-                
+
                 let mut csv_r = CsvReader::new_std();
-                sig.iter_readers(&s3_dyn_ctors).for_each(|ty|{
+                sig.iter_readers(&s3_dyn_ctors).for_each(|ty| {
                     csv_r.add_column(ty);
                 });
-                
+
                 let mut r = StrReadWraper::new_std(str_w.as_bytes());
                 let mut w = Vec::with_capacity(1024);
                 let mut s3full = S3FullReader::new(&mut r, &mut w);
                 csv_r.read_all(&mut s3full).unwrap();
                 assert_eq!(test, &w[..test.len()]);
                 assert!(w.len() <= test.len() + 16);
-                
+
                 drop(csv_r);
                 drop(s3_dyn_ctors);
                 str = str_w.take_inner();

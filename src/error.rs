@@ -1,16 +1,20 @@
-use thiserror::Error;
+use crate::MAX_BIT_PER_CHAN;
 use image::ImageError;
 use std::string::FromUtf8Error;
-use crate::MAX_BIT_PER_CHAN;
+use thiserror::Error;
 
 #[derive(Error, Debug)]
 #[must_use]
 pub enum Error {
-    #[error("Empty initial paths, use `--init` cli arg: `--init png_path_0 ... png_path_n`")]
+    #[error(
+        "Empty initial paths, use `--init` cli arg: `--init png_path_0 ... png_path_n`"
+    )]
     EmptyInit,
     #[error("Empty modified paths on reveal stage; use `--mod`")]
     EmptyModified,
-    #[error("Inconsistent lenght of modified paths, `--modt` arg should have same amount of paths as `--init`")]
+    #[error(
+        "Inconsistent lenght of modified paths, `--modt` arg should have same amount of paths as `--init`"
+    )]
     InconsistModLen,
     #[error("The delta {0} is too big, should be no more than {MAX_BIT_PER_CHAN}")]
     TooBigDelta(u8),
@@ -18,7 +22,9 @@ pub enum Error {
     TooBigMsg,
     #[error("Image save error: {0}")]
     ImageSave(Box<ImageError>),
-    #[error("In case of reveal operation you should provide modified paths (with the same len)")]
+    #[error(
+        "In case of reveal operation you should provide modified paths (with the same len)"
+    )]
     RevealWithoutModified,
     #[error("Inconsistent image sizes: {0}x{1} & {2}x{3}")]
     ImageInconsistentSize(u32, u32, u32, u32),
@@ -28,15 +34,21 @@ pub enum Error {
     InvalidTxtFile(Box<FromUtf8Error>),
     #[error("I/O error: {0}")]
     ErrorIO(std::io::Error),
-    #[error("Save probelm.\nMost likely the prefix `file:`.\nFile path: \"{1}\".\nThe problem: {0}")]
+    #[error(
+        "Save probelm.\nMost likely the prefix `file:`.\nFile path: \"{1}\".\nThe problem: {0}"
+    )]
     SaveProblem(std::io::Error, String),
     #[error("Unexpected byte({0}) of msg type")]
     InvalidMsgTypeByte(u8),
     #[error("Header was not readed (img too small)")]
     UnreadedHeader,
-    #[error("Not enough size of initial images in total (need to hide {0} bytes more). To fix it add more images into `--init` arg.")]
+    #[error(
+        "Not enough size of initial images in total (need to hide {0} bytes more). To fix it add more images into `--init` arg."
+    )]
     NotEnoughSizeOfInit(usize),
-    #[error("The output file readed unfully (maybe there are more modified pics?); need read {0} bytes more")]
+    #[error(
+        "The output file readed unfully (maybe there are more modified pics?); need read {0} bytes more"
+    )]
     UnfullResult(usize),
     #[error("Path({0}) is not a file.")]
     PathIsNotAFile(std::path::PathBuf),
