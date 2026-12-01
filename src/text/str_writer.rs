@@ -8,7 +8,7 @@ pub trait WriteExt {
     fn write_n1z(&mut self, n1: u8) -> std::io::Result<()> {
         debug_assert!(n1 <= 9);
 
-        let a = n1 as u8 + b'0';
+        let a = n1 + b'0';
         self.write_char(a as char)?;
 
         Ok(())
@@ -18,8 +18,8 @@ pub trait WriteExt {
     fn write_n2z(&mut self, n2: u8) -> std::io::Result<()> {
         debug_assert!(n2 <= 99);
 
-        let a = (n2 / 10) as u8 + b'0';
-        let b = (n2 % 10) as u8 + b'0';
+        let a = (n2 / 10) + b'0';
+        let b = (n2 % 10) + b'0';
         self.write_char(a as char)?;
         self.write_char(b as char)?;
 
@@ -93,7 +93,6 @@ pub trait HiderByteWriter {
     /// Can return some zeros on the end of `u64` on EOF
     ///
     /// `max_s3` is escluded
-    #[must_use]
     fn write_s3_bytes(&mut self, max_s3: u64, s3: u64) -> std::io::Result<()>;
 }
 
@@ -153,11 +152,11 @@ impl<W: std::fmt::Write> std::ops::DerefMut for WriterFmt<W> {
 
 impl<W: std::fmt::Write> WriteExt for WriterFmt<W> {
     fn write_char(&mut self, ch: char) -> Result<()> {
-        self.w.write_char(ch).map_err(|x| std::io::Error::other(x))
+        self.w.write_char(ch).map_err(std::io::Error::other)
     }
 
     fn write_str(&mut self, s: &str) -> Result<()> {
-        self.w.write_str(s).map_err(|x| std::io::Error::other(x))
+        self.w.write_str(s).map_err(std::io::Error::other)
     }
 }
 

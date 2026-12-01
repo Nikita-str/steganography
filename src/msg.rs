@@ -52,8 +52,8 @@ impl From<OsString> for Msg {
         };
 
         const FILE_PREFIX: &str = "file:";
-        if str.starts_with(FILE_PREFIX) {
-            Self::File(str[FILE_PREFIX.len()..].to_string())
+        if let Some(path) = str.strip_prefix(FILE_PREFIX) {
+            Self::File(path.to_string())
         } else {
             Self::Txt(str.to_string())
         }
@@ -71,11 +71,7 @@ pub enum MsgType {
 }
 impl MsgType {
     pub fn is_reserved(self) -> bool {
-        match self {
-            MsgType::ReservedPre => true,
-            MsgType::Reserved => true,
-            _ => false,
-        }
+        matches!(self, MsgType::ReservedPre | MsgType::Reserved)
     }
 
     pub fn try_from_u8(byte: u8) -> Option<Self> {
@@ -100,9 +96,7 @@ impl MsgType {
                 }
                 println!("Done!\nfile saved into \"{save_path}\"");
             }
-            _ => {
-                return Err(Error::InvalidMsgTypeByte(self as u8));
-            }
+            _ => return Err(Error::InvalidMsgTypeByte(self as u8)),
         }
         Ok(())
     }

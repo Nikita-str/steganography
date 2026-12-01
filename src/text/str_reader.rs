@@ -66,18 +66,18 @@ pub trait PeakableReadExt {
             0 => Ok(Some(b1 as char)),
             2 => {
                 let b2 = peak_b!(1);
-                convert_bytes_to_char(&[b1, b2]).map(|x| Some(x))
+                convert_bytes_to_char(&[b1, b2]).map(Some)
             }
             3 => {
                 let b2 = peak_b!(1);
                 let b3 = peak_b!(2);
-                convert_bytes_to_char(&[b1, b2, b3]).map(|x| Some(x))
+                convert_bytes_to_char(&[b1, b2, b3]).map(Some)
             }
             4 => {
                 let b2 = peak_b!(1);
                 let b3 = peak_b!(2);
                 let b4 = peak_b!(3);
-                convert_bytes_to_char(&[b1, b2, b3, b4]).map(|x| Some(x))
+                convert_bytes_to_char(&[b1, b2, b3, b4]).map(Some)
             }
             _ => Err(std::io::Error::other("Invalid UTF-8 char seq")),
         }
@@ -220,7 +220,7 @@ pub trait PeakableReadExt {
             }
             let ch = self.read_char()?;
             if ch == unitl_char {
-                return Ok(Some(unitl_char));
+                return Ok(Some(unitl_char))
             }
             str.push(ch);
         }
@@ -322,13 +322,13 @@ impl<R> ReadWraper<R> {
 }
 
 impl<R: std::io::Read> ReadWraper<R> {
-    fn make_continuous(&mut self) {
-        if self.i_start == 0 {
-            return
-        }
-        todo!(
-            "rn `make_continuous` is not implimented, sorry! (You need it only to peak more than capactiy... do you really need it?)"
-        )
+    /// Moves the data to the start of the ring buffer and grows it up to `capacity`.
+    fn grow(&mut self, capacity: usize) {
+        let len = self.buf_len();
+        self.buf.rotate_left(self.i_start);
+        self.i_start = 0;
+        self.i_end = len;
+        self.buf.resize(capacity, 0);
     }
 
     pub fn peak(&mut self, n: usize) -> Result<Option<u8>> {
@@ -337,16 +337,7 @@ impl<R: std::io::Read> ReadWraper<R> {
             self.fill_buf()?;
         }
         if !self.is_r_eof && self.buf_len() < n {
-            self.make_continuous();
-            self.buf.reserve(n - self.buf_len());
-
-            // SAFETY: we controls our bounds by `i_start` & `i_end`
-            //         so this action only allows to fill the buf
-            //         but does not allow to read something that was not recieved from reader(`self.r`)
-            unsafe {
-                self.buf.set_len(n);
-            }
-
+            self.grow(n.max(self.buf_capacity() * 2));
             self.fill_buf()?;
         }
 
@@ -513,7 +504,7 @@ impl<R: std::io::Read> StrReadWraper<R> {
         if r != Some(not_ch) {
             return Err(std::io::Error::other(format!(
                 "Expected Some({not_ch}) but was {r:?}"
-            )));
+            )))
         }
 
         Ok(&mut self.str_buf)
@@ -593,12 +584,11 @@ impl<R: std::io::Read> std::io::Read for ReadWraper<R> {
             }
 
             let from = self.i_start;
-            let len;
-            if self.i_start < self.i_end {
-                len = (buf.len() - readed).min(self.i_end - self.i_start);
+            let len = if self.i_start < self.i_end {
+                (buf.len() - readed).min(self.i_end - self.i_start)
             } else {
-                len = (buf.len() - readed).min(self.buf_capacity() - self.i_start);
-            }
+                (buf.len() - readed).min(self.buf_capacity() - self.i_start)
+            };
 
             let sub_buf = &mut buf[readed..readed + len];
             sub_buf.copy_from_slice(&self.buf[from..from + len]);
@@ -620,13 +610,11 @@ pub trait HiderByteReader {
     /// Can return some zeros on the end of `u64` on EOF
     ///
     /// `max_s3` is escluded
-    #[must_use]
     fn get_s3_bytes(&mut self, max_s3: u64) -> std::io::Result<u64>;
 
     /// Should preventing returning of zeros on the EOF
     ///
     /// `max_s3` is escluded
-    #[must_use]
     fn get_s3_bytes_rng_padding<Rng>(
         &mut self,
         max_s3: u64,
@@ -718,6 +706,30 @@ mod tests {
         r.read_char().unwrap();
         r.skip_char_while(|c| c == ' ').unwrap();
         assert!(PeakableReadExt::is_eof(&mut r).unwrap());
+    }
+
+    #[test]
+    fn test_peak_past_capacity() {
+        let v: Vec<u8> = (0..40).collect();
+        for skip in 0..10 {
+            for peak_n in 0..20 {
+                let mut r = ReadWraper::with_capacity(v.as_slice(), 4);
+                for i in 0..skip {
+                    assert_eq!(r.read_byte().unwrap(), i);
+                    let _ = r.peak_byte(2).unwrap();
+                }
+                assert_eq!(r.peak_byte(peak_n).unwrap(), Some(skip + peak_n));
+                assert_eq!(r.peak_byte(0).unwrap(), Some(skip));
+
+                let mut vv: Vec<u8> = (0..skip).collect();
+                r.read_to_end(&mut vv).unwrap();
+                assert_eq!(vv, v);
+            }
+        }
+
+        let mut r = ReadWraper::with_capacity(v.as_slice(), 4);
+        assert_eq!(r.peak_byte(39).unwrap(), Some(39));
+        assert_eq!(r.peak_byte(40).unwrap(), None);
     }
 
     #[test]

@@ -29,7 +29,7 @@ impl SingleByteWriter {
 }
 
 /// Allow to write bytes in a splitted  way with const bit len per byte.\
-/// You can take next chunk of bits by [`Self::next`]
+/// You can take next chunk of bits by [`Self::next_chunk`]
 pub struct ConstBytesWriter {
     bw: SingleByteWriter,
     bits: u8,
@@ -46,7 +46,7 @@ impl ConstBytesWriter {
         self.bw.is_done()
     }
     #[inline(always)]
-    pub fn next(&mut self) -> u8 {
+    pub fn next_chunk(&mut self) -> u8 {
         self.bw.next(self.bits)
     }
     #[inline(always)]
@@ -86,7 +86,7 @@ impl<I: Iterator<Item = u8>> IterByteWriter<I> {
     where
         F: FnMut(u8) -> bool,
     {
-        let next_bits = self.next_bits.take().unwrap_or_else(|| self.bw.next());
+        let next_bits = self.next_bits.take().unwrap_or_else(|| self.bw.next_chunk());
         if !f_write(next_bits) {
             self.next_bits = Some(next_bits);
         } else if self.bw.is_done() {
@@ -94,7 +94,7 @@ impl<I: Iterator<Item = u8>> IterByteWriter<I> {
                 self.bw.set_new_byte(byte);
             } else {
                 self.is_done = true;
-                return true;
+                return true
             }
         }
 

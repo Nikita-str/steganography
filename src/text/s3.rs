@@ -855,7 +855,7 @@ impl S3BitWriter {
         self.is_eof = true;
 
         if is_eof || rest == 0 {
-            return (0, 0);
+            return (0, 0)
         }
 
         if rest > 64 {
@@ -914,9 +914,7 @@ mod tests {
                     buf.len().min(3)
                 };
 
-                for i in 0..sz {
-                    buf[i] = self.vec[self.ptr + i];
-                }
+                buf[..sz].copy_from_slice(&self.vec[self.ptr..self.ptr + sz]);
 
                 self.ptr += sz;
 
@@ -935,7 +933,7 @@ mod tests {
 
         let mut buf = S3BitBufReader::new(&mut reader).unwrap();
         assert_eq!(buf.try_take_bits(8), (0x0A, 8));
-        assert_eq!(buf.try_take_bits(7 * 8), (0x010F_110E_0D0C_0B, 7 * 8));
+        assert_eq!(buf.try_take_bits(7 * 8), (0x01_0F_11_0E_0D_0C_0B, 7 * 8));
 
         buf.fill(&mut reader).unwrap();
         assert_eq!(buf.try_take_bits(64), (0x2221_2F2E_2D2C_2B2A, 64));

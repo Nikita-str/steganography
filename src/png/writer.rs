@@ -11,7 +11,7 @@ impl DeltaBytesWriter {
     }
     #[inline]
     pub fn update_byte(&mut self, byte: &mut u8) {
-        let delta = self.bw.next();
+        let delta = self.bw.next_chunk();
 
         if *byte < HALF {
             *byte += delta;
@@ -100,7 +100,7 @@ impl<Iter: Iterator<Item = u8>> DeltaByteMsgWriter<Iter> {
                 self.writer.set_new_byte(byte);
             } else {
                 self.set_next_byte_from_iter();
-                return true;
+                return true
             }
         }
         false
@@ -121,8 +121,7 @@ impl<Iter: Iterator<Item = u8>> DeltaByteMsgWriter<Iter> {
 
         // write len of msg
         if self.need_write_len() {
-            loop {
-                let Some(chan_byte) = chan_iter.next() else { break };
+            for chan_byte in chan_iter.by_ref() {
                 if self.write_len(chan_byte) {
                     break
                 }
@@ -252,7 +251,7 @@ impl<I: Iterator<Item = u8>> AvgSumHideBlockWriter<I> {
                     chunk.push(x);
                 } else {
                     flags.continue_init = true;
-                    return false;
+                    return false
                 }
             }
 

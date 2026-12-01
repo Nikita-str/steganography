@@ -66,7 +66,7 @@ impl ImgPaths {
         };
 
         let path = img_path.as_ref().to_str().unwrap();
-        let mut path = path.strip_suffix(".png").unwrap_or(&path).to_string();
+        let mut path = path.strip_suffix(".png").unwrap_or(path).to_string();
         path.push_str("_mod.png");
 
         Ok(Cow::Owned(path))

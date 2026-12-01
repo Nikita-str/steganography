@@ -63,7 +63,7 @@ impl CsvHeaderReader {
             if byte == end[ind_sep] {
                 ind_sep += 1;
                 if ind_sep == end.len() {
-                    break;
+                    break
                 }
             } else if ind_sep != 0 {
                 if end.iter().find(|&&x| x == byte).is_some() {
@@ -432,7 +432,7 @@ mod tests {
                 );
 
                 let mut csv = CsvWriter::new_std();
-                columns.into_iter().zip(sig.iter_writers(&s3_dyn_ctors)).for_each(
+                columns.iter().zip(sig.iter_writers(&s3_dyn_ctors)).for_each(
                     |(column, ty)| {
                         csv.add_column_str(column, ty);
                     },

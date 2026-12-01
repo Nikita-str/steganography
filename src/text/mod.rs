@@ -94,7 +94,7 @@ impl<'s, Typo: RepeatTypo> RepeatCharHider<'s, Typo> {
                 return false
             }
         }
-        return true
+        true
     }
 
     fn repeat_char(ret: &mut String, typo: &mut Typo, char: char, next_char: char) {
@@ -215,7 +215,7 @@ impl<'s> RepeatCharRevealer<'s> {
                 if a != b {
                     mod_iter.next();
                     bit = 1;
-                    break;
+                    break
                 }
                 chunk_index += 1;
             }
@@ -310,7 +310,7 @@ mod tests {
             let revealer = RepeatCharRevealer {
                 initial: Cow::Borrowed(&init),
                 modified: Cow::Borrowed(&output),
-                bit_freq: bit_freq,
+                bit_freq,
                 with_header: false,
             };
 

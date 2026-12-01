@@ -85,7 +85,7 @@ impl S3IntPriceWriter {
 
     pub fn create_reader(&self) -> S3IntPriceReader {
         S3IntPriceReader {
-            num_reader: S3NumsReader::new(self.rev_num_writer.len(), true, false),
+            num_reader: S3NumsReader::new(self.rev_num_writer.num_len(), true, false),
             postfix: self.postfix,
         }
     }
@@ -166,7 +166,7 @@ impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for S3IntPriceReader {
     fn read(&mut self, r: &mut StrReadWraper<R>) -> Result<u64, Self::Error> {
         let price_str = r.read_nums(true)?;
         if price_str.is_empty() {
-            return Err(std::io::Error::other("S3IntPriceReader: empty price?!"));
+            return Err(std::io::Error::other("S3IntPriceReader: empty price?!"))
         }
         if price_str == "0" {
             return Ok(0)
@@ -174,11 +174,11 @@ impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for S3IntPriceReader {
         let price_str = price_str.as_bytes();
         let price_str = self.postfix.remove_postfix_from_bstr(price_str);
         if price_str.is_empty() {
-            return Ok(0);
+            return Ok(0)
         }
 
         let real_part_from =
-            price_str.len().saturating_sub(self.num_reader.len() as usize);
+            price_str.len().saturating_sub(self.num_reader.num_len() as usize);
         let mut real_price_str = &price_str[real_part_from..];
 
         self.num_reader.read(&mut real_price_str)

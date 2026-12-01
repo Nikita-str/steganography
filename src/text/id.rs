@@ -84,7 +84,7 @@ impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for IdReader {
         }
 
         let id_str = id_str.as_bytes();
-        let hide_len = self.hide_r.len() as usize;
+        let hide_len = self.hide_r.num_len() as usize;
         let postfix_len = self.postfix_len as usize;
         if id_str.len() < hide_len + postfix_len {
             return Err(std::io::Error::other("IdReader: id is too short"))
@@ -93,7 +93,7 @@ impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for IdReader {
         let hide_end = id_str.len() - postfix_len;
         let mut id_str = &id_str[hide_end - hide_len..hide_end];
 
-        Ok(self.hide_r.read(&mut id_str)?)
+        self.hide_r.read(&mut id_str)
     }
 }
 

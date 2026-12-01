@@ -215,7 +215,7 @@ impl Cli {
     }
 
     fn check_consist_len(
-        initial_img: &Vec<String>,
+        initial_img: &[String],
         modified_img: &Option<Vec<String>>,
     ) -> Result<()> {
         if let Some(modified_img) = modified_img {

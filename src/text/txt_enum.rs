@@ -168,7 +168,7 @@ impl TxtVariationWriter {
                 1
             } else {
                 let ration_int = real_s3 / s3;
-                let rest = (real_s3 % s3) > 0;
+                let rest = !real_s3.is_multiple_of(s3);
                 let ratio = ration_int + (rest as u32);
                 if ration_int > 255 {
                     panic!("TxtVariationSealed: To high ratio");
@@ -427,7 +427,7 @@ mod tests {
         ];
 
         let mut var = TxtVariation::new(12);
-        var.add_str_iter(v.iter().map(|x| *x));
+        var.add_str_iter(v.iter().copied());
 
         let mut w = var.clone().seal_w();
         let mut r = var.seal_r(IsValidChar::Eng(IsValidCharEng::new_any()), Some(9));
@@ -481,17 +481,17 @@ mod tests {
     #[test]
     pub fn test_txt_bit_once() {
         let mut txt_var = TxtVariation::new(10);
-        txt_var.add_str_iter(["A", "B", "C"].into_iter());
+        txt_var.add_str_iter(["A", "B", "C"]);
         let x = txt_var.seal_w();
         assert_eq!(2, x.bits_once());
 
         let mut txt_var = TxtVariation::new(10);
-        txt_var.add_str_iter(["A", "B", "C", "D"].into_iter());
+        txt_var.add_str_iter(["A", "B", "C", "D"]);
         let x = txt_var.seal_w();
         assert_eq!(2, x.bits_once());
 
         let mut txt_var = TxtVariation::new(10);
-        txt_var.add_str_iter(["A", "B", "C", "D", "E"].into_iter());
+        txt_var.add_str_iter(["A", "B", "C", "D", "E"]);
         let x = txt_var.seal_w();
         assert_eq!(3, x.bits_once());
     }
@@ -520,7 +520,7 @@ mod tests {
 
         for s3 in [7, 12, 3, 5] {
             let mut var = TxtVariation::new(12);
-            var.add_str_iter(v.iter().map(|x| *x));
+            var.add_str_iter(v.iter().copied());
             var.set_s3(s3);
             let mut var = var.seal_w();
 

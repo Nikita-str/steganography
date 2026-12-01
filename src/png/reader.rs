@@ -12,13 +12,9 @@ impl DeltaByteReader {
 
     #[inline]
     pub fn update_byte(&mut self, pixel_a: u8, pixel_b: u8) {
-        let delta = if pixel_a >= pixel_b {
-            pixel_a - pixel_b
-        } else {
-            pixel_b - pixel_a
-        };
+        let delta = pixel_a.abs_diff(pixel_b);
 
-        self.cur_byte = (delta << self.cur_bit) | self.cur_byte;
+        self.cur_byte |= delta << self.cur_bit;
         self.cur_bit += self.bits_per_pixel_chan;
     }
 
@@ -100,7 +96,7 @@ impl DeltaByteMsgReader {
             }
             return Ok(true)
         }
-        return Ok(false)
+        Ok(false)
     }
 
     pub fn read_len(&mut self, pixel_a: u8, pixel_b: u8) -> bool {
@@ -141,10 +137,7 @@ impl DeltaByteMsgReader {
         let mut chan_pair_iter = chan_pair_iter.into_iter();
 
         if self.need_read_ty() {
-            loop {
-                let Some((pixel_a, pixel_b)) = chan_pair_iter.next() else {
-                    break
-                };
+            for (pixel_a, pixel_b) in chan_pair_iter.by_ref() {
                 if self.read_ty(pixel_a, pixel_b)? {
                     break
                 }
@@ -152,10 +145,7 @@ impl DeltaByteMsgReader {
         }
 
         if self.need_read_len() {
-            loop {
-                let Some((pixel_a, pixel_b)) = chan_pair_iter.next() else {
-                    break
-                };
+            for (pixel_a, pixel_b) in chan_pair_iter.by_ref() {
                 if self.read_len(pixel_a, pixel_b) {
                     break
                 }

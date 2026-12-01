@@ -69,17 +69,16 @@ impl TxtUniqueSetWriter {
     fn rand_size_of_set<Rng: RngMinimal>(&self, rng: &mut Rng) -> u64 {
         let max_n = self.inner.s3_once();
 
-        let mut get_x = || rng.r64_range_excl(0..(max_n as u64 - 1)) + 1;
+        let mut get_x = || rng.r64_range_excl(0..(max_n - 1)) + 1;
         let a = get_x();
-        let n = if max_n < 13 {
+
+        if max_n < 13 {
             a
         } else {
             let b = get_x();
             let c = get_x();
             a.min(b).min(c)
-        };
-
-        n
+        }
     }
 
     /// Maps `value` to the `value`-th unused item to prevent writing the same (it's a set!)
@@ -228,7 +227,7 @@ mod tests {
 
         let mut rng = rand::rng();
         // let bytes = vec![173u8, 0x23, 0x13];
-        let bytes = vec![0u8; 24];
+        let bytes = [0u8; 24];
         // let bytes = vec![11u8];
         // let bytes = vec![173u8, 23u8, 74u8, 28u8, 209u8, 130u8, 42u8, 45u8];
         let mut bytes = &bytes[..];

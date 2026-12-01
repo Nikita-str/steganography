@@ -43,17 +43,11 @@ impl TimeFormat {
     }
 
     pub fn has_sec(self) -> bool {
-        match self {
-            Self::HM => false,
-            _ => true,
-        }
+        !matches!(self, Self::HM)
     }
 
     pub fn has_ms(self) -> bool {
-        match self {
-            Self::HMSMill => true,
-            _ => false,
-        }
+        matches!(self, Self::HMSMill)
     }
 
     pub const fn variants(self) -> u64 {
@@ -138,7 +132,7 @@ impl TimeToBits {
             }
         }
 
-        self.bits = (x as u64 * self.mul) + self.bits;
+        self.bits += x as u64 * self.mul;
         self.mul = self.mul.wrapping_mul(self.fmt.variants());
 
         self.try_take()
@@ -323,12 +317,12 @@ mod tests {
     #[test]
     fn test_num_conv() {
         let chunks = vec![
-            0b_10_1010_1101,
-            0b_01_1010_1101,
-            0b_01_0011_0001 + 23,
-            0b_11_1111_1111,
-            0b_00_1000_1000,
-            0b_00_0011_1100,
+            0b10_1010_1101,
+            0b01_1010_1101,
+            0b01_0011_0001 + 23,
+            0b11_1111_1111,
+            0b00_1000_1000,
+            0b00_0011_1100,
         ];
         let expects = vec!["11:25", "07:09", "05:28", "17:03", "02:16", "01:00"];
 
@@ -360,7 +354,7 @@ mod tests {
             time.clear();
             let chunk_hm = chunk & mask_hm;
             let mut b2t = BitsToTime::new_hm(chunk_hm, 5);
-            while let Some(_) = b2t.write(&mut time).unwrap() {
+            while b2t.write(&mut time).unwrap().is_some() {
                 time.push(' ');
             }
             let mut t2b = TimeToBits::new(5, TimeFormat::HM);
@@ -374,7 +368,7 @@ mod tests {
             time.clear();
             let chunk_hms = chunk & mask_hms;
             let mut b2t = BitsToTime::new_hms(chunk_hms, 2);
-            while let Some(_) = b2t.write(&mut time).unwrap() {
+            while b2t.write(&mut time).unwrap().is_some() {
                 time.push(' ');
             }
             let mut t2b = TimeToBits::new(2, TimeFormat::HMS);
@@ -388,7 +382,7 @@ mod tests {
             time.clear();
             let chunk_hmsmill = chunk & mask_hmsmill;
             let mut b2t = BitsToTime::new_hms_ms(chunk_hmsmill, 1);
-            while let Some(_) = b2t.write(&mut time).unwrap() {
+            while b2t.write(&mut time).unwrap().is_some() {
                 time.push(' ');
             }
             let mut t2b = TimeToBits::new(1, TimeFormat::HMSMill);
@@ -409,7 +403,7 @@ mod tests {
             let delta_bits = bit_per_time * time_n - real_bits;
             let proc = 100.00 * delta_bits / real_bits;
             println!("n = {time_n:1} (loss = {proc:.3}%)");
-            return proc
+            proc
         };
 
         let mut best_proc = bit_loss_proc(1);

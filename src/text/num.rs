@@ -79,7 +79,7 @@ impl Num10ToBits {
         }
 
         self.rest_n -= 1;
-        self.bits = (n as u64 * self.mul) + self.bits;
+        self.bits += n as u64 * self.mul;
         self.mul = self.mul.wrapping_mul(10);
 
         self.try_take()
@@ -181,7 +181,7 @@ impl<const IS_ZERO_DISPLAY: bool> S3NumWriter<IS_ZERO_DISPLAY> {
             return Ok(())
         }
 
-        w.write_char((b'0' + x as u8) as char)
+        w.write_char((b'0' + x) as char)
     }
 }
 
@@ -251,7 +251,7 @@ impl<W: WriteExt> S3Writer<W> for S3NumsWriter {
         self.buf.clear();
         for _ in 0..self.len {
             let num = (x % 10) as u8;
-            x = x / 10;
+            x /= 10;
             self.buf.push(num);
         }
 
@@ -294,7 +294,7 @@ impl S3NumsReader {
     }
 
     #[inline(always)]
-    pub fn len(&self) -> u8 {
+    pub fn num_len(&self) -> u8 {
         self.len
     }
 }
@@ -325,14 +325,14 @@ impl<R: PeakableReadExt> S3Reader<R> for S3NumsReader {
                     once = true;
                     let num = (c.unwrap() as u8 - b'0') as u64;
                     if self.is_reverse {
-                        ret = num * shift + ret;
+                        ret += num * shift;
                         shift *= 10;
                     } else {
                         ret = ret * 10 + num;
                     }
                     cur_len -= 1;
                     if cur_len == 0 {
-                        return Ok(ret);
+                        return Ok(ret)
                     }
                 }
                 Some(_) | None if !once => {
@@ -355,12 +355,12 @@ impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for S3NumsReader {
     fn read(&mut self, r: &mut StrReadWraper<R>) -> Result<u64, Self::Error> {
         let mut cur_len = self.len;
         let str = r.read_while(
-            |c| {
+            |c: char| {
                 if cur_len == 0 {
                     false
                 } else {
                     cur_len -= 1;
-                    '0' <= c && c <= '9'
+                    c.is_ascii_digit()
                 }
             },
             true,
@@ -384,10 +384,10 @@ impl S3Reader<&[u8]> for S3NumsReader {
 
         let mut shift = 1;
         let mut ret = 0u64;
-        for x in r_bstr.into_iter().map(|&c| c - b'0') {
+        for x in r_bstr.iter().map(|&c| c - b'0') {
             let num = x as u64;
             if self.is_reverse {
-                ret = num * shift + ret;
+                ret += num * shift;
                 shift *= 10;
             } else {
                 ret = ret * 10 + num;
@@ -424,7 +424,7 @@ impl S3RevNumsWriter {
     }
 
     #[inline(always)]
-    pub fn len(&self) -> u8 {
+    pub fn num_len(&self) -> u8 {
         self.len
     }
 
@@ -460,7 +460,7 @@ impl<W: WriteExt> S3Writer<W> for S3RevNumsWriter {
         let mut display_zero = self.zeroed;
         for _ in 0..self.len {
             let num = (x % 10) as u8;
-            x = x / 10;
+            x /= 10;
 
             let is_zero = num == 0;
             display_zero |= !is_zero;
@@ -524,12 +524,12 @@ mod tests {
     #[test]
     fn test_num_conv() {
         let chunks = vec![
-            0b_010_1010_1101,
-            0b_110_1010_1101,
-            0b_001_0011_0001,
-            0b_111_1111_1111,
-            0b_100_1000_1000,
-            0b_111_1100_1111,
+            0b010_1010_1101,
+            0b110_1010_1101,
+            0b001_0011_0001,
+            0b111_1111_1111,
+            0b100_1000_1000,
+            0b111_1100_1111,
         ];
         let expects = vec!["5860", "9071", "5030", "7402", "0611", "9991"];
 
@@ -618,8 +618,7 @@ mod tests {
             let bits = bits as f32;
             let ceil_bits = f32::ceil(bits / LOG2_10) * LOG2_10;
             let delta_bits = ceil_bits - bits;
-            let proc = 100.00 * delta_bits / bits;
-            return proc
+            100.00 * delta_bits / bits
         };
 
         let mut best_loss_proc = bit_loss_proc(1);

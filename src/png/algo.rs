@@ -39,7 +39,7 @@ where
     }
 
     if !writer.is_done() {
-        return Err(Error::NotEnoughSizeOfInit(writer.bytes_left()));
+        return Err(Error::NotEnoughSizeOfInit(writer.bytes_left()))
     }
     Ok(())
 }
@@ -399,10 +399,10 @@ impl DeltaRevealer {
         }
 
         let Some(ty) = msg_reader.ty() else {
-            return Err(Error::UnreadedHeader);
+            return Err(Error::UnreadedHeader)
         };
         let Some(msg) = msg_reader.take_msg() else {
-            return Err(Error::UnreadedHeader);
+            return Err(Error::UnreadedHeader)
         };
         Ok((msg, ty))
     }
@@ -420,7 +420,7 @@ pub struct AvgSumRevealer {
 impl AvgSumRevealer {
     const HEADER_SIZE: usize = 7;
 
-    fn msg_reader_ctor(header: &Vec<u8>) -> Result<(Option<AvgSumChunkReader>, MsgType)> {
+    fn msg_reader_ctor(header: &[u8]) -> Result<(Option<AvgSumChunkReader>, MsgType)> {
         let ty = match MsgType::try_from_u8(header[0]) {
             Some(ty_x) => ty_x,
             _ => return Err(Error::InvalidMsgTypeByte(header[0])),
@@ -469,15 +469,15 @@ impl AvgSumRevealer {
         }
 
         if ty.is_reserved() {
-            return Err(Error::UnreadedHeader);
+            return Err(Error::UnreadedHeader)
         }
         let Some(msg_reader) = msg_reader else {
-            return Err(Error::UnreadedHeader);
+            return Err(Error::UnreadedHeader)
         };
         if msg_reader.buf.len() != msg_reader.expected_size {
             return Err(Error::UnfullResult(
                 msg_reader.expected_size - msg_reader.buf.len(),
-            ));
+            ))
         }
         Ok((msg_reader.buf, ty))
     }
@@ -544,7 +544,7 @@ impl LessSignRevealer {
     }
 
     fn msg_reader_ctor(
-        header: &Vec<u8>,
+        header: &[u8],
         expected_gray: bool,
     ) -> Result<(Option<ConstBufReader>, MsgType)> {
         let len_bytes: [u8; 4] = header[4..8].try_into().unwrap();
@@ -623,13 +623,13 @@ impl LessSignRevealer {
         }
 
         if ty.is_reserved() {
-            return Err(Error::UnreadedHeader);
+            return Err(Error::UnreadedHeader)
         }
         let Some(msg_reader) = msg_reader else {
-            return Err(Error::UnreadedHeader);
+            return Err(Error::UnreadedHeader)
         };
         if !msg_reader.is_done() {
-            return Err(Error::UnfullResult(msg_reader.left_to_read()));
+            return Err(Error::UnfullResult(msg_reader.left_to_read()))
         }
         Ok((msg_reader.take_buf(), ty))
     }
