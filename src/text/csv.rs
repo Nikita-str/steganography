@@ -462,4 +462,238 @@ mod tests {
             }
         }
     }
+
+    type TestR = std::io::Cursor<Vec<u8>>;
+    type TestW = WriterFmt<String>;
+    type TestRng = rand::rngs::ThreadRng;
+    type TestCtors = S3CtorsRW<TestR, TestW, TestRng>;
+
+    fn make_ctors() -> TestCtors {
+        let mut ctors = S3CtorsRW::new();
+        let eng = || IsValidChar::Eng(IsValidCharEng::new_any());
+
+        let mut log = TxtVariation::new(4);
+        log.add_str_iter(["ERROR", "WARN", "INFO", "DEBUG"]);
+        ctors.add_txt_var(0, log, eng());
+
+        let mut lvl = TxtVariation::new(4);
+        lvl.add_str_iter(["A", "B", "C", "D"]);
+        ctors.add_txt_var(1, lvl, eng());
+
+        let mut reduced = TxtVariation::new(9);
+        reduced.add_str_iter([
+            "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel",
+            "India",
+        ]);
+        reduced.set_s3(4);
+        ctors.add_txt_var(2, reduced, eng());
+
+        ctors
+    }
+
+    fn rand_postfix(rng: &mut TestRng) -> (PricePostfixInfo, String) {
+        match rng.r8_range(0..=2) {
+            0 => (PricePostfixInfo::new_empty(), "empty".into()),
+            1 => {
+                let len = rng.r8_range(1..=2);
+                (PricePostfixInfo::new_0(len), format!("0x{len}"))
+            }
+            _ => {
+                let len = rng.r8_range(1..=2);
+                (PricePostfixInfo::new_9(len), format!("9x{len}"))
+            }
+        }
+    }
+
+    fn rand_frac(rng: &mut TestRng) -> FracVariation {
+        match rng.r8_range(0..=5) {
+            0 => FracVariation::Zeros,
+            1 => FracVariation::Nines,
+            2 => FracVariation::Fifty,
+            3 => FracVariation::ZeroOrNinty,
+            4 => FracVariation::HighNum,
+            _ => FracVariation::Step5,
+        }
+    }
+
+    /// Random valid `S3Type` & its description
+    fn rand_s3_type(rng: &mut TestRng) -> (S3Type, String) {
+        match rng.r8_range(0..=6) {
+            0 => {
+                let (fmt, name) = match rng.r8_range(0..=2) {
+                    0 => (TimeFormat::HM, "HM"),
+                    1 => (TimeFormat::HMS, "HMS"),
+                    _ => (TimeFormat::HMSMill, "HMSMill"),
+                };
+                (S3Type::new_time(fmt), format!("Time({name})"))
+            }
+            1 => {
+                let (int_len, prefix) = (rng.r8_range(1..=4), rng.r8_range(0..=20));
+                let (postfix, desc) = rand_postfix(rng);
+                let ty = S3Type::new_price_int(int_len, prefix, postfix);
+                (ty, format!("IntPrice(len={int_len}, prefix={prefix}, postfix={desc})"))
+            }
+            2 => {
+                let (int_len, prefix) = (rng.r8_range(1..=4), rng.r8_range(0..=20));
+                let (postfix, desc) = rand_postfix(rng);
+                let frac = rand_frac(rng);
+                let frac_s3 = frac.s3_once();
+                let ty = S3Type::new_price_float(int_len, prefix, postfix, frac);
+                let desc = format!(
+                    "FloatPrice(len={int_len}, prefix={prefix}, postfix={desc}, frac_s3={frac_s3})"
+                );
+                (ty, desc)
+            }
+            3 => {
+                let start = rng.r8_range(0..=200) as u32;
+                let (hide, post) = (rng.r8_range(1..=4), rng.r8_range(0..=3));
+                (
+                    S3Type::new_id(start, hide, post),
+                    format!("Id({start}, {hide}, {post})"),
+                )
+            }
+            4 => {
+                let (len, zeroed) = (rng.r8_range(1..=6), rng.r8() & 1 == 0);
+                (
+                    S3Type::new_int_num_rev(len, zeroed),
+                    format!("IntNumRev({len}, {zeroed})"),
+                )
+            }
+            5 => {
+                let (len, zeroed) = (rng.r8_range(1..=6), rng.r8() & 1 == 0);
+                (S3Type::new_int_num(len, zeroed), format!("IntNum({len}, {zeroed})"))
+            }
+            _ => {
+                let var_id = rng.r8_range(0..=2) as u16;
+                (S3Type::new_dyn_txt_variation(var_id, None), format!("TxtVar({var_id})"))
+            }
+        }
+    }
+
+    #[test]
+    fn test_s3_types_random_rw() {
+        use crate::text::s3::{S3Reader, S3WriterRand};
+
+        let mut rng = rng();
+        let ctors = make_ctors();
+        let mut failures = vec![];
+
+        for _ in 0..3000 {
+            let (ty, desc) = rand_s3_type(&mut rng);
+            let mut w = ty.to_dyn_writer(&ctors);
+            let mut r = ty.to_dyn_reader(&ctors);
+            let s3 = w.s3_once();
+            assert_eq!(s3, r.s3_once(), "{desc}");
+
+            for x in [0, s3 - 1, rng.r64_range_excl(0..s3)] {
+                let mut s = WriterFmt::new(String::new());
+                w.write(x, &mut s, &mut rng).unwrap();
+                let s = s.take_inner();
+
+                let mut sr =
+                    StrReadWraper::new_std(std::io::Cursor::new(s.clone().into_bytes()));
+                match r.read(&mut sr) {
+                    Ok(y) if y == x => {}
+                    res => failures.push(format!("{desc}: x={x} -> {s:?} -> {res:?}")),
+                }
+            }
+        }
+
+        assert!(
+            failures.is_empty(),
+            "{} failures:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    fn csv_hide(
+        sig: &S3Signature,
+        ctors: &TestCtors,
+        sep: &(&'static str, char),
+        data: &[u8],
+        rng: &mut TestRng,
+    ) -> String {
+        let mut csv = CsvWriter::new(sep.0.into(), sep.1);
+        sig.iter_writers(ctors).for_each(|ty| csv.add_column_str("col", ty));
+
+        let mut out = WriterFmt::new(String::new());
+        let mut read = data;
+        let mut s3full = S3Full::new(&mut read, &mut out, rng).unwrap();
+        csv.write_all(&mut s3full).unwrap();
+        out.take_inner()
+    }
+
+    fn csv_reveal(
+        sig: &S3Signature,
+        ctors: &TestCtors,
+        sep: &(&'static str, char),
+        text: &str,
+    ) -> std::io::Result<Vec<u8>> {
+        let mut csv = CsvReader::new(sep.0.into(), sep.1);
+        sig.iter_readers(ctors).for_each(|ty| csv.add_column(ty));
+
+        let mut r =
+            StrReadWraper::new_std(std::io::Cursor::new(text.as_bytes().to_vec()));
+        let mut w = Vec::new();
+        let mut s3full = S3FullReader::new(&mut r, &mut w);
+        csv.read_all(&mut s3full)?;
+        Ok(w)
+    }
+
+    #[test]
+    fn test_csv_random() {
+        let mut rng = rng();
+        let ctors = make_ctors();
+        let seps = [("\n", ','), ("\n", ';'), ("\r\n", ','), ("\n", '|'), ("\r\n", '\t')];
+        let mut failures = vec![];
+        let mut max_garbage = 0;
+
+        for _ in 0..400 {
+            let mut sig = S3Signature::new();
+            let mut descs = vec![];
+            for _ in 0..rng.r8_range(1..=6) {
+                let (ty, desc) = rand_s3_type(&mut rng);
+                sig.add_s3_type(ty);
+                descs.push(desc);
+            }
+            let sep = &seps[rng.r8_range(0..=(seps.len() - 1) as u8) as usize];
+            let n = rng.r64_range_excl(0..3000) as usize;
+            let data: Vec<u8> = (0..n).map(|_| rng.r8()).collect();
+            let ctx = format!("n={n}, sep={sep:?}, sig=[{}]", descs.join(", "));
+
+            let text = csv_hide(&sig, &ctors, sep, &data, &mut rng);
+            let got = match csv_reveal(&sig, &ctors, sep, &text) {
+                Ok(got) => got,
+                Err(err) => {
+                    failures.push(format!("reveal error {err:?}: {ctx}"));
+                    continue
+                }
+            };
+            if got.len() < n || got[..n] != data[..] {
+                failures.push(format!("wrong data (got len {}): {ctx}", got.len()));
+                continue
+            }
+            max_garbage = max_garbage.max(got.len() - n);
+
+            // the last record must carry data (no extra fully fake record)
+            let records: Vec<&str> = text.split_terminator(sep.0).collect();
+            if n > 0 && records.len() > 2 {
+                let cut = records[..records.len() - 1].join(sep.0) + sep.0;
+                if let Ok(got) = csv_reveal(&sig, &ctors, sep, &cut) {
+                    if got.len() >= n && got[..n] == data[..] {
+                        failures.push(format!("extra record: {ctx}"));
+                    }
+                }
+            }
+        }
+
+        println!("max trailing garbage bytes: {max_garbage}");
+        assert!(
+            failures.is_empty(),
+            "{} failures:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
 }

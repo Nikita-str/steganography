@@ -259,8 +259,7 @@ impl S3BitReader {
             );
             debug_assert!(chunk_sz > real_sz);
 
-            // TODO: because of it we will write one chunk bits more ...
-            //       (first time we get not full chunk (it's ok) & second time we literally take empty chunk)
+            // only for an empty source: otherwise EOF is found earlier by `check_eof`
             if real_sz == 0 {
                 self.eof_stream = true;
                 return false
@@ -273,6 +272,19 @@ impl S3BitReader {
         self.total_bits_to_write = chunk_sz;
         self.max_written_value = 1;
         true
+    }
+
+    /// Looks ahead after the current chunk is fully taken, so the stream ends
+    /// right after the last data chunk (without an extra fully fake chunk).
+    pub fn check_eof<R: ReadIO + ?Sized>(
+        &mut self,
+        r: &mut R,
+    ) -> Result<bool, std::io::Error> {
+        if !self.eof_stream && self.need_fill() {
+            self.buf.fill(r)?;
+            self.eof_stream = self.buf.is_eof();
+        }
+        Ok(self.eof_stream)
     }
 }
 
@@ -356,12 +368,12 @@ impl<'x, R: ReadIO, W: WriteExt, Rng: RngMinimal> S3Full<'x, R, W, Rng> {
 
         if fake {
             s3w.write_fake(self.w, self.rng)?;
-        } else {
-            let was_written = s3w.write_full(&mut self.bit_r, self.w, self.rng)?;
-            debug_assert!(was_written);
+            return Ok(false)
         }
 
-        Ok(false)
+        let was_written = s3w.write_full(&mut self.bit_r, self.w, self.rng)?;
+        debug_assert!(was_written);
+        self.bit_r.check_eof(self.r)
     }
 }
 
