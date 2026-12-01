@@ -134,15 +134,15 @@ impl<R, W, Rng> S3CtorsRW<R, W, Rng> {
     }
 
     pub fn is_unused_var_id(&self, var_id: u16) -> bool {
-        self.variations.contains_key(&var_id)
+        !self.variations.contains_key(&var_id)
     }
 
     pub fn is_unused_id(&self, id: u32) -> bool {
-        self.map.contains_key(&id)
+        !self.map.contains_key(&id)
     }
 
     /// # Panics
-    /// * if `!self.is_unused_id(id)`
+    /// * if `!self.is_unused_var_id(var_id)`
     pub fn add_txt_var(
         &mut self,
         var_id: u16,
@@ -189,7 +189,7 @@ impl<R, W, Rng> S3CtorsRW<R, W, Rng> {
     pub fn ctor_writer(&self, id: u32, ctor_args: &[u8]) -> S3DynWriter<W, Rng> {
         match self.map.get(&id) {
             Some(ctor) => ctor.ctor_writer(ctor_args),
-            None => panic!("S3CtorsRW(ctor_reader): unknown id ({id})!"),
+            None => panic!("S3CtorsRW(ctor_writer): unknown id ({id})!"),
         }
     }
 
@@ -199,7 +199,7 @@ impl<R, W, Rng> S3CtorsRW<R, W, Rng> {
         match self.variations.get(&var_id) {
             Some((var, _)) => S3TypeWriter::TxtVariation(var.clone().seal_w()),
             None => {
-                panic!("S3CtorsRW(ctor_var_reader): unknown id ({var_id})!")
+                panic!("S3CtorsRW(ctor_var_writer): unknown id ({var_id})!")
             }
         }
     }
@@ -410,5 +410,24 @@ impl S3Signature {
         ctors: &'a S3CtorsRW<R, W, Rng>,
     ) -> impl Iterator<Item = S3TypeWriter<W, Rng>> + 'a {
         self.s3_types.iter().map(|x| x.to_dyn_writer(ctors))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text::txt_enum::IsValidCharEng;
+
+    #[test]
+    fn test_is_unused_var_id() {
+        let mut ctors = S3CtorsRW::<(), (), ()>::new();
+        assert!(ctors.is_unused_var_id(3));
+        assert!(ctors.is_unused_id(3));
+
+        let mut var = TxtVariation::new(2);
+        var.add_str_iter(["A", "B"]);
+        ctors.add_txt_var(3, var, IsValidChar::Eng(IsValidCharEng::new_any()));
+        assert!(!ctors.is_unused_var_id(3));
+        assert!(ctors.is_unused_var_id(4));
     }
 }

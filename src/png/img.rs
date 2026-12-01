@@ -8,14 +8,15 @@ pub struct Img<AsPath: AsRef<Path>> {
     pub path: AsPath,
 }
 impl<AsPath: AsRef<Path>> Img<AsPath> {
-    pub fn open_img(path: AsPath) -> Self {
+    pub fn open_img(path: AsPath) -> Result<Self> {
+        let open_err = |err| Error::ImageOpen(path.as_ref().to_path_buf(), Box::new(err));
         let img = ImageReader::open(&path)
-            .expect("expected file")
+            .map_err(|err| open_err(image::ImageError::IoError(err)))?
             .decode()
-            .expect("expected valid img")
+            .map_err(open_err)?
             .into_rgb8();
 
-        Self { img, path }
+        Ok(Self { img, path })
     }
 
     pub fn save_img_by_path(&self, path: &str) -> Result<()> {
@@ -70,5 +71,16 @@ impl ImgPaths {
         path.push_str("_mod.png");
 
         Ok(Cow::Owned(path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_open_img_err() {
+        let res = Img::open_img("tests/__no_such_file__.png");
+        assert!(matches!(res, Err(Error::ImageOpen(..))));
     }
 }

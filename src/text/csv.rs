@@ -52,11 +52,20 @@ impl CsvHeaderReader {
         r: &mut R,
         sep: &CsvSepInfo,
     ) -> Result<(), std::io::Error> {
+        let invalid =
+            |msg| Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, msg));
+        if self.len == 0 {
+            return invalid("CsvHeaderReader: no columns")
+        }
+        let end = sep.end.as_bytes();
+        if end.is_empty() {
+            return invalid("CsvHeaderReader: empty line end is not supported")
+        }
+
         for _ in 0..(self.len - 1) {
             while r.read_char()? != sep.sep {}
         }
 
-        let end = sep.end.as_bytes();
         let mut ind_sep = 0;
         loop {
             let byte = r.read_byte()?;
@@ -695,5 +704,25 @@ mod tests {
             failures.len(),
             failures.join("\n")
         );
+    }
+
+    #[test]
+    fn test_csv_header_invalid() {
+        use crate::text::str_reader::ReadWraper;
+        let sep = |end: &'static str| CsvSepInfo { end: end.into(), sep: ',' };
+
+        let mut r = ReadWraper::new_std("a,b\n".as_bytes());
+        let err = CsvHeaderReader { len: 0 }
+            .read_header(&mut r, &sep("\n"))
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+
+        let mut r = ReadWraper::new_std("a,b\n".as_bytes());
+        let err = CsvHeaderReader { len: 2 }.read_header(&mut r, &sep("")).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+
+        let mut r = ReadWraper::new_std("a,b\nx".as_bytes());
+        CsvHeaderReader { len: 2 }.read_header(&mut r, &sep("\n")).unwrap();
+        assert_eq!(r.read_char().unwrap(), 'x');
     }
 }

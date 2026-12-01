@@ -154,7 +154,7 @@ impl TxtVariation {
 
 pub struct TxtVariationWriter {
     inner: TxtVariation,
-    ratio: u8,
+    ratio: u32,
 }
 
 impl TxtVariationWriter {
@@ -162,20 +162,7 @@ impl TxtVariationWriter {
         let s3 = inner.s3;
         let real_s3 = inner.variation_amount();
 
-        Self {
-            inner,
-            ratio: if real_s3 == s3 {
-                1
-            } else {
-                let ration_int = real_s3 / s3;
-                let rest = !real_s3.is_multiple_of(s3);
-                let ratio = ration_int + (rest as u32);
-                if ration_int > 255 {
-                    panic!("TxtVariationSealed: To high ratio");
-                }
-                ratio as u8
-            },
-        }
+        Self { inner, ratio: real_s3.div_ceil(s3) }
     }
     pub fn into_inner(self) -> TxtVariation {
         self.inner
@@ -203,7 +190,7 @@ impl<W: WriteExt, Rng: RngMinimal> S3WriterRand<W, Rng> for TxtVariationWriter {
         debug_assert!(x < self.s3_once());
 
         if self.ratio != 1 {
-            let k = rng.r8_range(0..=(self.ratio - 1)) as u64;
+            let k = rng.r64_range_excl(0..self.ratio as u64);
             let mut x2 = x + self.inner.s3 as u64 * k;
 
             if x2 >= self.inner.variation_amount() as u64 {
@@ -326,7 +313,7 @@ impl IsValidCharSeq for IsValidChar {
     }
 
     fn clone_boxed(&self) -> Box<dyn IsValidCharSeq> {
-        unimplemented!()
+        Box::new(self.clone())
     }
 }
 
@@ -395,7 +382,10 @@ impl S3Reader<&str> for TxtVariationReader {
             Some(&x) => Ok((x % self.s3) as u64),
             None => match self.unkn_value {
                 Some(x) => Ok(x as u64),
-                None => panic!("TxtVariationReader: {s:?} unknown variation!"),
+                None => Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("TxtVariationReader: {s:?} unknown variation"),
+                )),
             },
         }
     }
@@ -546,6 +536,55 @@ mod tests {
                     expect.contains(&s.as_str()),
                     "{x} --> {s:?}   expect in: {expect:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    pub fn test_txt_unknown_without_default() {
+        let mut var = TxtVariation::new(2);
+        var.add_str_iter(["Alpha", "Beta"]);
+        var.set_s3(2);
+        let mut r = var.seal_r(IsValidChar::Eng(IsValidCharEng::new_any()), None);
+
+        let mut s = "Gamma";
+        let err = S3Reader::<&str>::read(&mut r, &mut s).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    pub fn test_is_valid_char_clone_dyn() {
+        let inner = IsValidChar::Eng(IsValidCharEng::new_lower());
+        let mut x = IsValidChar::Dyn(Box::new(inner)).clone();
+        assert!(x.is_valid('a'));
+        assert!(!x.is_valid('A'));
+
+        let mut boxed = x.clone_boxed();
+        assert!(boxed.is_valid('z'));
+        assert!(!boxed.is_valid('1'));
+    }
+
+    #[test]
+    pub fn test_txt_rw_big_ratio() {
+        let mut rng = rng();
+        for (n, s3) in [(511u32, 2u32), (512, 2), (1000, 3), (700, 2)] {
+            let mut var = TxtVariation::new(n as usize);
+            var.add_string_iter((0..n).map(|i| {
+                let c = |x: u32| (b'a' + (x % 26) as u8) as char;
+                [c(i / 676), c(i / 26), c(i)].iter().collect()
+            }));
+            var.set_s3(s3);
+
+            let mut w = var.clone().seal_w();
+            let mut r = var.seal_r(IsValidChar::Eng(IsValidCharEng::new_any()), None);
+            for _ in 0..200 {
+                for x in 0..s3 as u64 {
+                    let mut str = WriterFmt::new(String::new());
+                    w.write(x, &mut str, &mut rng).unwrap();
+
+                    let mut str = StrReadWraper::new_std(str.as_bytes());
+                    assert_eq!(x, r.read(&mut str).unwrap());
+                }
             }
         }
     }

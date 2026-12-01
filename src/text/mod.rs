@@ -232,7 +232,9 @@ impl<'s> RepeatCharRevealer<'s> {
                 ret.push(byte);
             }
         }
-        assert!(reader.is_not_started());
+        if !reader.is_not_started() {
+            return Err(Error::IncompleteByte)
+        }
 
         Ok(ret)
     }
@@ -337,6 +339,34 @@ mod tests {
                 with_header: false,
             };
             assert!(matches!(revealer.reveal(), Err(Error::TooSmallBitFreq(_))));
+        }
+    }
+
+    #[test]
+    fn test_repeat_char_incomplete_byte() {
+        // 3 chunks of `bit_freq` equal chars give 3 bits: not a whole byte
+        let init = "x".repeat(15);
+        let revealer = RepeatCharRevealer {
+            initial: Cow::Borrowed(&init),
+            modified: Cow::Borrowed(&init),
+            bit_freq: 5,
+            with_header: false,
+        };
+        assert!(matches!(revealer.reveal(), Err(Error::IncompleteByte)));
+
+        // wrong `bit_freq` must not panic
+        let init = " ".repeat(2000);
+        let typo = RepeatConstTypo::new('.', ' ');
+        let output =
+            RepeatCharHider::new_ref(&init, b"some msg", 6, typo).hide().unwrap();
+        for bit_freq in MIN_BIT_FREQ..12 {
+            let revealer = RepeatCharRevealer {
+                initial: Cow::Borrowed(&init),
+                modified: Cow::Borrowed(&output),
+                bit_freq,
+                with_header: false,
+            };
+            let _ = revealer.reveal();
         }
     }
 }

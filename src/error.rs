@@ -23,6 +23,8 @@ pub enum Error {
     TooBigMsg,
     #[error("Image save error: {0}")]
     ImageSave(Box<ImageError>),
+    #[error("Image open error ({0}): {1}")]
+    ImageOpen(std::path::PathBuf, Box<ImageError>),
     #[error(
         "In case of reveal operation you should provide modified paths (with the same len)"
     )]
@@ -57,6 +59,10 @@ pub enum Error {
     InconsistentInitText,
     #[error("The bit frequency {0} is too small, should be at least {MIN_BIT_FREQ}")]
     TooSmallBitFreq(usize),
+    #[error(
+        "Revealed bits do not form whole bytes (wrong bit frequency or corrupted text)"
+    )]
+    IncompleteByte,
     #[error("{0}")]
     Other(String),
 }

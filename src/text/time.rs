@@ -62,7 +62,7 @@ impl TimeFormat {
         match self {
             TimeFormat::HM => "23:59".len(),
             TimeFormat::HMS => "23:59:59".len(),
-            TimeFormat::HMSMill => "23:59:59.1000".len(),
+            TimeFormat::HMSMill => "23:59:59.999".len(),
         }
     }
 }
@@ -419,5 +419,16 @@ mod tests {
 
         assert!(best_proc < 1.);
         assert_eq!(best_n, 5);
+    }
+
+    #[test]
+    fn test_char_len() {
+        let max = TimeFormat::HMSMill.variants() - 1;
+        let mut time = WriterFmt::new(String::new());
+        BitsToTime::new_hms_ms(max, 1).write(&mut time).unwrap();
+        assert_eq!(time.as_str(), "23:59:59.999");
+        assert_eq!(time.len(), TimeFormat::HMSMill.char_len());
+        assert_eq!("23:59".len(), TimeFormat::HM.char_len());
+        assert_eq!("23:59:59".len(), TimeFormat::HMS.char_len());
     }
 }

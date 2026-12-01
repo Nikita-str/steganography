@@ -30,7 +30,7 @@ where
     F: FnMut(&mut H, &mut RgbImage) -> Result<()>,
 {
     for (index, path) in paths.initial_img.iter().enumerate() {
-        let mut img = Img::open_img(path);
+        let mut img = Img::open_img(path)?;
         img_f(writer, &mut img.img)?;
         img.save_img(paths.modified_img, index)?;
         if writer.is_done() {
@@ -377,8 +377,8 @@ impl DeltaRevealer {
 
         // TODO: it can be paralleled (by images & by chunks of pixels in an image)
         for (path_a, path_b) in self.initial_img.iter().zip(self.modified_img.iter()) {
-            let img_a = Img::open_img(path_a);
-            let img_b = Img::open_img(path_b);
+            let img_a = Img::open_img(path_a)?;
+            let img_b = Img::open_img(path_b)?;
             if img_a.width() != img_b.width() || img_a.height() != img_b.height() {
                 return Err(Error::ImageInconsistentSize(
                     img_a.width(),
@@ -448,7 +448,7 @@ impl AvgSumRevealer {
 
         // TODO: it can be paralleled (by images & by chunks of pixels in an image)
         'modi: for path in &self.modified_img {
-            let img = Img::open_img(path);
+            let img = Img::open_img(path)?;
             let mut chan_iter = img.img.pixels().flat_map(|x| &x.0).cloned();
 
             if header_reader.read_while_can(&mut chan_iter) {
@@ -576,7 +576,7 @@ impl LessSignRevealer {
 
         // TODO: it can be paralleled (by images & by chunks of pixels in an image)
         'modi: for path in &self.modified_img {
-            let img = Img::open_img(path);
+            let img = Img::open_img(path)?;
             let mut iter = img.img.pixels().peekable();
 
             // find out is the picture a grayscaled
