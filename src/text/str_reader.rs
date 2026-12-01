@@ -538,14 +538,24 @@ impl<R: std::io::Read> StrReadWraper<R> {
 }
 
 impl<R: std::io::Read> PeakableReadExt for ReadWraper<R> {
+    /// Unlike inherent [`ReadWraper::is_eof`], it tries to fill the empty buffer first,
+    /// so the result is exact.
     fn is_eof(&mut self) -> Result<bool> {
+        if self.is_buf_empty() {
+            self.fill_buf()?;
+        }
         Ok(self.is_eof())
     }
 
     fn read_byte(&mut self) -> Result<u8> {
-        debug_assert!(!self.is_eof());
         if self.is_buf_empty() {
             self.fill_buf()?;
+        }
+        if self.is_eof() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "ReadWraper: read after EOF",
+            ))
         }
 
         Ok(self.read_byte_unchecked())
@@ -597,9 +607,6 @@ impl<R: std::io::Read> std::io::Read for ReadWraper<R> {
             self.i_start += len;
             readed += len;
 
-            if readed > 20 {
-                panic!()
-            }
             self.upd_bounds();
         }
 
@@ -689,5 +696,38 @@ mod tests {
         }
 
         //TODO: rand test (for both: std::io::Read on Wrap & for PeakableReadExt)
+    }
+
+    #[test]
+    fn test_eof() {
+        let empty: &[u8] = &[];
+        let mut r = ReadWraper::new_std(empty);
+        assert_eq!(r.try_read_char().unwrap(), None);
+        assert!(r.read_byte().is_err());
+
+        // data ends exactly on the buffer boundary
+        let mut r = ReadWraper::with_capacity("abcd".as_bytes(), 4);
+        for expect in "abcd".chars() {
+            assert_eq!(r.read_char().unwrap(), expect);
+        }
+        assert_eq!(r.try_read_char().unwrap(), None);
+        assert!(r.read_byte().is_err());
+
+        let mut r = ReadWraper::with_capacity("ab  ".as_bytes(), 4);
+        r.read_char().unwrap();
+        r.read_char().unwrap();
+        r.skip_char_while(|c| c == ' ').unwrap();
+        assert!(PeakableReadExt::is_eof(&mut r).unwrap());
+    }
+
+    #[test]
+    fn test_read_long() {
+        let v: Vec<u8> = (0..=255).cycle().take(10_000).collect();
+        for capacity in [4, 7, 64, 4096] {
+            let mut r = ReadWraper::with_capacity(v.as_slice(), capacity);
+            let mut vv = vec![];
+            r.read_to_end(&mut vv).unwrap();
+            assert_eq!(vv, v);
+        }
     }
 }

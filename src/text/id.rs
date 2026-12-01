@@ -80,12 +80,18 @@ impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for IdReader {
     fn read(&mut self, r: &mut StrReadWraper<R>) -> Result<u64, Self::Error> {
         let id_str = r.read_nums(true)?;
         if id_str.is_empty() {
-            return Err(std::io::Error::other("IdReader: empty id?!"));
+            return Err(std::io::Error::other("IdReader: empty id?!"))
         }
 
         let id_str = id_str.as_bytes();
-        let id_str = &id_str[..id_str.len() - self.postfix_len as usize];
-        let mut id_str = &id_str[id_str.len() - self.hide_r.len() as usize..];
+        let hide_len = self.hide_r.len() as usize;
+        let postfix_len = self.postfix_len as usize;
+        if id_str.len() < hide_len + postfix_len {
+            return Err(std::io::Error::other("IdReader: id is too short"))
+        }
+
+        let hide_end = id_str.len() - postfix_len;
+        let mut id_str = &id_str[hide_end - hide_len..hide_end];
 
         Ok(self.hide_r.read(&mut id_str)?)
     }
@@ -116,5 +122,27 @@ mod tests {
             assert_eq!(num % 10, str[len - 4] - b'0');
             assert_eq!(num / 10, str[len - 3] - b'0');
         }
+    }
+
+    #[test]
+    fn test_id_rw() {
+        let mut rng = rng();
+
+        for (hide_len, postfix_len) in [(1, 0), (2, 1), (3, 2)] {
+            let mut wr = IdWriter::new(7, hide_len, postfix_len);
+            let mut r = IdReader::new(hide_len, postfix_len);
+
+            for x in 0..10u64.pow(hide_len as u32) {
+                let mut str = WriterFmt::new(String::new());
+                wr.write(x, &mut str, &mut rng).unwrap();
+
+                let mut str_r = StrReadWraper::new_std(str.as_bytes());
+                assert_eq!(r.read(&mut str_r).unwrap(), x, "id: {}", str.as_str());
+            }
+        }
+
+        let mut r = IdReader::new(2, 2);
+        let mut str_r = StrReadWraper::new_std("123".as_bytes());
+        assert!(r.read(&mut str_r).is_err());
     }
 }

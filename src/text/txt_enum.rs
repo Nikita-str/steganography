@@ -391,7 +391,8 @@ impl S3Reader<&str> for TxtVariationReader {
 
     fn read(&mut self, s: &mut &str) -> Result<u64, Self::Error> {
         match self.inner.map.get(*s) {
-            Some(&x) => Ok(x as u64),
+            // writer can use any of `x + k * s3` variations
+            Some(&x) => Ok((x % self.s3) as u64),
             None => match self.unkn_value {
                 Some(x) => Ok(x as u64),
                 None => panic!("TxtVariationReader: {s:?} unknown variation!"),
@@ -439,6 +440,41 @@ mod tests {
             let mut str = StrReadWraper::new_std(str.as_bytes());
             let y = r.read(&mut str).unwrap();
             assert_eq!(x, y);
+        }
+    }
+
+    #[test]
+    pub fn test_txt_rw_reduced_s3() {
+        let v = [
+            "Allosaurus",
+            "Brachiosaurus",
+            "Compsognathus",
+            "Deinonychus",
+            "Einiosaurus",
+            "Fabrosaurus",
+            "Gallimimus",
+            "Hadrosaurus",
+            "Iguanodon",
+        ];
+
+        let mut rng = rng();
+        for s3 in [2, 3, 4, 5, 8] {
+            let mut var = TxtVariation::new(v.len());
+            var.add_str_iter(v);
+            var.set_s3(s3);
+
+            let mut w = var.clone().seal_w();
+            let mut r = var.seal_r(IsValidChar::Eng(IsValidCharEng::new_any()), None);
+
+            for _ in 0..20 {
+                for x in 0..s3 as u64 {
+                    let mut str = WriterFmt::new(String::new());
+                    w.write(x, &mut str, &mut rng).unwrap();
+
+                    let mut str = StrReadWraper::new_std(str.as_bytes());
+                    assert_eq!(x, r.read(&mut str).unwrap());
+                }
+            }
         }
     }
 

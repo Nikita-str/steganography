@@ -26,6 +26,16 @@ pub mod csv;
 // TODO: exchange [a -> o; i -> e;]
 // TODO: chunked repeat wo key (count amount of repeatness in chunk % 2)
 
+/// Min `bit_freq` for [`RepeatCharHider`] & [`RepeatCharRevealer`]
+pub const MIN_BIT_FREQ: usize = 5;
+
+fn check_bit_freq(bit_freq: usize) -> Result<()> {
+    if bit_freq < MIN_BIT_FREQ {
+        return Err(Error::TooSmallBitFreq(bit_freq))
+    }
+    Ok(())
+}
+
 pub trait RepeatTypo {
     fn next_typo(&mut self, cur: char, next: char) -> char;
 }
@@ -53,7 +63,7 @@ impl RepeatTypo for RepeatConstTypo {
 
 pub struct RepeatCharHider<'s, Typo> {
     pub initial: Cow<'s, str>,
-    /// should be >= 5
+    /// should be >= [`MIN_BIT_FREQ`]
     pub bit_freq: usize,
     pub msg: Cow<'s, [u8]>,
     pub typo: Typo,
@@ -117,6 +127,8 @@ impl<'s, Typo: RepeatTypo> RepeatCharHider<'s, Typo> {
     }
 
     pub fn hide(mut self) -> Result<String> {
+        check_bit_freq(self.bit_freq)?;
+
         let mut ret = String::with_capacity(self.initial.len() + self.msg.len() * 8);
         let mut rng = rand::rng();
         let rng = &mut rng;
@@ -169,12 +181,14 @@ impl<'s, Typo: RepeatTypo> RepeatCharHider<'s, Typo> {
 pub struct RepeatCharRevealer<'s> {
     pub initial: Cow<'s, str>,
     pub modified: Cow<'s, str>,
-    /// should be >= 5
+    /// should be >= [`MIN_BIT_FREQ`]
     pub bit_freq: usize,
     pub with_header: bool, // TODO: if true => header contains bit_freq & ?len?
 }
 impl<'s> RepeatCharRevealer<'s> {
     pub fn reveal(self) -> Result<Vec<u8>> {
+        check_bit_freq(self.bit_freq)?;
+
         let mut ret = Vec::new();
         let mut reader = ConstBytesReader::new(1);
 
@@ -306,5 +320,23 @@ mod tests {
         }
 
         Ok(())
+    }
+
+    #[test]
+    fn test_repeat_char_small_freq() {
+        let init = " ".repeat(1000);
+        for bit_freq in 0..MIN_BIT_FREQ {
+            let typo = RepeatConstTypo::new('.', ' ');
+            let hider = RepeatCharHider::new_ref(&init, b"x", bit_freq, typo);
+            assert!(matches!(hider.hide(), Err(Error::TooSmallBitFreq(_))));
+
+            let revealer = RepeatCharRevealer {
+                initial: Cow::Borrowed(&init),
+                modified: Cow::Borrowed(&init),
+                bit_freq,
+                with_header: false,
+            };
+            assert!(matches!(revealer.reveal(), Err(Error::TooSmallBitFreq(_))));
+        }
     }
 }

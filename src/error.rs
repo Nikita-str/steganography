@@ -1,4 +1,5 @@
 use crate::MAX_BIT_PER_CHAN;
+use crate::text::MIN_BIT_FREQ;
 use image::ImageError;
 use std::string::FromUtf8Error;
 use thiserror::Error;
@@ -54,6 +55,8 @@ pub enum Error {
     PathIsNotAFile(std::path::PathBuf),
     #[error("Inconsistent initial text")]
     InconsistentInitText,
+    #[error("The bit frequency {0} is too small, should be at least {MIN_BIT_FREQ}")]
+    TooSmallBitFreq(usize),
     #[error("{0}")]
     Other(String),
 }

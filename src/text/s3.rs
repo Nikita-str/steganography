@@ -365,6 +365,17 @@ impl<'x, R: ReadIO, W: WriteExt, Rng: RngMinimal> S3Full<'x, R, W, Rng> {
     }
 }
 
+/// `s3 == 0` means that there is no possible value at all
+fn check_max_s3(max_s3: u64) -> std::io::Result<()> {
+    if max_s3 == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "max_s3 must be positive",
+        ))
+    }
+    Ok(())
+}
+
 pub struct S3HiderBytesPair<'a, R> {
     pub bit_r: &'a mut S3BitReader,
     pub r: &'a mut R,
@@ -393,8 +404,9 @@ impl<'a, R: ReadIO> HiderByteReader for S3HiderBytesPair<'a, R> {
     }
 
     fn get_s3_bytes(&mut self, max_s3: u64) -> std::io::Result<u64> {
+        check_max_s3(max_s3)?;
         self.fill(max_s3)?;
-        if max_s3 == 0 || self.is_eof() {
+        if self.is_eof() {
             return Ok(0)
         }
 
@@ -409,6 +421,7 @@ impl<'a, R: ReadIO> HiderByteReader for S3HiderBytesPair<'a, R> {
     where
         Rng: crate::text::s3::RngMinimal,
     {
+        check_max_s3(max_s3)?;
         self.bit_r.fill_rng(rng);
         self.fill(max_s3)?;
 
@@ -855,6 +868,19 @@ mod tests {
     // TODO: more tests for Reader
 
     // TODO: test `S3BitReader::take_bits`
+
+    #[test]
+    fn test_zero_s3_is_err() {
+        let data = [1u8; 4];
+        let mut rng = rand::rng();
+        let mut bytes = &data[..];
+        let mut bit_r = S3BitReader::new(&mut bytes, &mut rng).unwrap();
+        let mut pair = S3HiderBytesPair { bit_r: &mut bit_r, r: &mut bytes };
+
+        assert!(pair.get_s3_bytes(0).is_err());
+        assert!(pair.get_s3_bytes_rng_padding(0, &mut rng).is_err());
+        assert_eq!(pair.get_s3_bytes(1).unwrap(), 0);
+    }
 
     #[test]
     fn test_bit_buf() {

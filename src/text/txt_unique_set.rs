@@ -82,10 +82,15 @@ impl TxtUniqueSetWriter {
         n
     }
 
-    /// we need to shift `write_value` to prevent writting the same (it's set!)
-    fn value_shift(&self, value: u64) -> u64 {
-        let x = &self.used_set[0..=value as usize];
-        x.count_ones() as u64
+    /// Maps `value` to the `value`-th unused item to prevent writing the same (it's a set!)
+    fn nth_unused(&self, value: u64) -> std::io::Result<u64> {
+        self.used_set
+            .iter_zeros()
+            .nth(value as usize)
+            .map(|x| x as u64)
+            .ok_or_else(|| {
+                std::io::Error::other("TxtUniqueSetWriter: no unused item left")
+            })
     }
 
     pub fn write_fixed_n<W: WriteExt, Rng: RngMinimal>(
@@ -102,11 +107,7 @@ impl TxtUniqueSetWriter {
         while ind < n {
             let max_s3 = self.inner.s3_once() - ind;
             let write_value = reader.get_s3_bytes_rng_padding(max_s3, rng)?;
-            println!(
-                "TODO:DEL: write_value = {write_value} + (sh){}",
-                self.value_shift(write_value)
-            );
-            let write_value = write_value + self.value_shift(write_value);
+            let write_value = self.nth_unused(write_value)?;
             self.inner.write(write_value, writer, rng)?;
             self.used_set.set(write_value as usize, true);
 
@@ -146,10 +147,15 @@ impl TxtUniqueSetReader {
         }
     }
 
-    /// we need to shift `write_value` to prevent writting the same (it's set!)
-    fn value_shift(&self, value: u64) -> u64 {
-        let x = &self.used_set[0..=value as usize];
-        x.count_ones() as u64
+    /// Inverse of `TxtUniqueSetWriter::nth_unused`
+    fn unused_index(&self, value: u64) -> std::io::Result<u64> {
+        if self.used_set[value as usize] {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "TxtUniqueSetReader: duplicated item",
+            ))
+        }
+        Ok(value - self.used_set[..value as usize].count_ones() as u64)
     }
 
     pub fn read<R: std::io::Read>(
@@ -164,7 +170,7 @@ impl TxtUniqueSetReader {
         loop {
             let max_s3 = self.inner.s3_once() - ind;
             let value = self.inner.read(reader)?;
-            let s3_value = value - self.value_shift(value);
+            let s3_value = self.unused_index(value)?;
             writer.write_s3_bytes(max_s3, s3_value)?;
             self.used_set.set(value as usize, true);
 
@@ -243,5 +249,48 @@ mod tests {
         let s = String::from_utf8(output).unwrap();
         println!("s3 = {}", set_w.inner.s3_once());
         println!("set: {s}");
+    }
+
+    struct ConstReader(u64);
+    impl HiderByteReader for ConstReader {
+        fn is_eof(&self) -> bool {
+            false
+        }
+
+        fn get_s3_bytes(&mut self, _: u64) -> std::io::Result<u64> {
+            Ok(self.0)
+        }
+
+        fn get_s3_bytes_rng_padding<Rng: RngMinimal>(
+            &mut self,
+            _: u64,
+            _: &mut Rng,
+        ) -> std::io::Result<u64> {
+            Ok(self.0)
+        }
+    }
+
+    #[test]
+    fn test_unique_set_no_duplicates() {
+        let words = ["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9"];
+        let mut rng = rand::rng();
+
+        for value in [0, 1, 3] {
+            let mut set = TxtUniqueSet::with_capacity(words.len());
+            set.add_str_iter(words);
+            let mut set_w = set.seal_w();
+
+            let mut output = Vec::new();
+            set_w
+                .write_fixed_n(&mut ConstReader(value), &mut output, &mut rng, 6)
+                .unwrap();
+
+            let s = String::from_utf8(output).unwrap();
+            let mut items: Vec<_> = s.trim_matches(['[', ']']).split(", ").collect();
+            assert_eq!(items.len(), 6);
+            items.sort();
+            items.dedup();
+            assert_eq!(items.len(), 6, "duplicates in {s}");
+        }
     }
 }

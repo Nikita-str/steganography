@@ -321,7 +321,7 @@ impl<R: PeakableReadExt> S3Reader<R> for S3NumsReader {
             let c = r.peak_char()?;
             match c {
                 Some('0'..='9') => {
-                    debug_assert!(r.read_char().ok() == c);
+                    r.read_char()?;
                     once = true;
                     let num = (c.unwrap() as u8 - b'0') as u64;
                     if self.is_reverse {
