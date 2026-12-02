@@ -108,13 +108,12 @@ impl LessSign {
         let (n, mask) = (self.bits, !self.keep_mask());
         let start = cur.slot as usize * Self::slot_len::<GRAY>();
         let slots = img.get(start..).unwrap_or_default();
-        for slot in slots.chunks_exact(Self::slot_len::<GRAY>()) {
-            cur.slot += 1;
-            if dst.put((slot[0] & mask) as u64, n)?.is_break() {
-                return Ok(ControlFlow::Break(()))
-            }
-        }
-        Ok(ControlFlow::Continue(()))
+        let values = slots
+            .chunks_exact(Self::slot_len::<GRAY>())
+            .map(|s| (s[0] & mask) as u64);
+        let (flow, taken) = dst.put_values(values, n)?;
+        cur.slot += taken;
+        Ok(flow)
     }
 }
 

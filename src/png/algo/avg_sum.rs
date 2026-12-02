@@ -154,14 +154,12 @@ impl Revealer for AvgSum {
         dst: &mut PayloadDst,
     ) -> Result<ControlFlow<()>> {
         let chans = stego.get(cur.slot as usize..).unwrap_or_default();
-        for chunk in chans.chunks_exact(self.chunk_size as usize) {
-            cur.slot += self.chunk_size as u64;
-            let value = Self::chunk_sum(chunk) & self.rem_mask();
-            if dst.put(value as u64, self.bits)?.is_break() {
-                return Ok(ControlFlow::Break(()))
-            }
-        }
-        Ok(ControlFlow::Continue(()))
+        let chunks = chans.chunks_exact(self.chunk_size as usize);
+        let values =
+            chunks.map(|chunk| (Self::chunk_sum(chunk) & self.rem_mask()) as u64);
+        let (flow, taken) = dst.put_values(values, self.bits)?;
+        cur.slot += taken * self.chunk_size as u64;
+        Ok(flow)
     }
 }
 

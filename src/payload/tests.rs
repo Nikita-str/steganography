@@ -177,6 +177,48 @@ fn test_payload_dst_limit() {
     assert_eq!(out, [0xFF, 0xFF, 0b1010_0011]);
 }
 
+/// `put_values` == one `put` per value until `Break`; the taken count stops at the limit.
+#[test]
+fn test_payload_dst_put_values() {
+    let mut rng = rand::rng();
+    for _ in 0..2000 {
+        let bits = rng.random_range(1..=64u8);
+        let values: Vec<u64> = (0..rng.random_range(0..300))
+            .map(|_| rng.next_u64() & low_mask(bits))
+            .collect();
+        let limit = match rng.random_range(0..4) {
+            0 => None,
+            1 => Some(0),
+            _ => Some(rng.random_range(0..=values.len() as u64 * bits as u64 + 70)),
+        };
+
+        let (mut got, mut expect) = (vec![], vec![]);
+        let mut dst = PayloadDst::new(&mut got);
+        let mut ref_dst = PayloadDst::new(&mut expect);
+        if let Some(limit) = limit {
+            dst.set_limit(limit);
+            ref_dst.set_limit(limit);
+        }
+        let (flow, taken) = dst.put_values(values.iter().copied(), bits).unwrap();
+
+        let (mut ref_flow, mut ref_taken) = (ControlFlow::Continue(()), 0);
+        if limit == Some(0) {
+            ref_flow = ref_dst.put(0, 0).unwrap();
+        }
+        for v in &values {
+            if ref_flow.is_break() {
+                break
+            }
+            ref_taken += 1;
+            ref_flow = ref_dst.put(*v, bits).unwrap();
+        }
+        let ctx = format!("bits {bits}, len {}, limit {limit:?}", values.len());
+        assert_eq!((flow, taken), (ref_flow, ref_taken), "{ctx}");
+        assert_eq!(dst.finish().unwrap(), ref_dst.finish().unwrap(), "{ctx}");
+        assert_eq!(got, expect, "{ctx}");
+    }
+}
+
 #[test]
 fn test_payload_dst_tail() {
     let mut out = vec![];

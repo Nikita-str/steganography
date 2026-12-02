@@ -47,6 +47,37 @@ impl<'a> PayloadDst<'a> {
         Ok(ControlFlow::Break(()))
     }
 
+    /// `put` of `bits`-bit slot values (each `< 2^bits`), up to 64 bits per call; no value is
+    /// taken past the limit, so the caller's cursor stays exact.
+    /// # Return
+    /// `(flow, values taken)`; `Continue` = `values` ended.
+    #[inline]
+    pub fn put_values(
+        &mut self,
+        mut values: impl Iterator<Item = u64>,
+        bits: u8,
+    ) -> Result<(ControlFlow<()>, u64)> {
+        debug_assert!((1..=64).contains(&bits));
+        let (bits, per_word) = (bits as u64, 64 / bits as u64);
+        let mut taken = 0;
+        loop {
+            let n = per_word.min(self.left.div_ceil(bits));
+            let (mut word, mut got) = (0, 0);
+            while got < n {
+                let Some(v) = values.next() else { break };
+                word |= v << (got * bits);
+                got += 1;
+            }
+            taken += got;
+            if (got > 0 || n == 0) && self.put(word, (got * bits) as u8)?.is_break() {
+                return Ok((ControlFlow::Break(()), taken))
+            }
+            if got < n {
+                return Ok((ControlFlow::Continue(()), taken))
+            }
+        }
+    }
+
     /// Writes the whole bytes and flushes.
     /// # Return
     /// The tail that does not form a byte: `(bits, n < 8)`.
