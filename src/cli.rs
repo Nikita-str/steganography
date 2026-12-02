@@ -2,10 +2,12 @@ use std::borrow::Cow;
 
 use clap::{Parser, Subcommand};
 
+use image::RgbImage;
 use steganography::payload::{PayloadDst, PayloadSrc, RngFiller};
-use steganography::png::algo::{self, LessSign};
+use steganography::png::algo::{self, AvgSum, Delta, LessSign};
 use steganography::png::prelude::*;
 use steganography::prelude::*;
+use steganography::stego::{Hider, MethodParams};
 use steganography::text::RepeatConstTypo;
 
 // TODO: text in code comment
@@ -108,9 +110,6 @@ pub enum PicCmd {
     DeltaReveal {
         #[command(flatten)]
         save: SaveArg,
-
-        #[command(flatten)]
-        arg: DeltaArg,
     },
 
     #[command(name = "png-avg-sum-hide", aliases = &["png-sumh", "png-sum+"])]
@@ -236,122 +235,85 @@ impl Cli {
     }
 }
 
-impl TryFrom<PicArgs> for algo::DeltaHider {
-    type Error = steganography::Error;
-
-    fn try_from(args: PicArgs) -> Result<Self> {
-        if let PicCmd::DeltaHide { msg, arg } = args.cmd {
-            let (msg, ty) = msg.into_pair()?;
-            let initial_img = Cli::check_init_img(args.info.initial_img)?;
-            Cli::check_consist_len(&initial_img, &args.info.modified_img)?;
-
-            let bits = arg.bits_per_pixel_chan.max(1);
-            if arg.bits_per_pixel_chan > MAX_BIT_PER_CHAN {
-                return Err(Error::TooBigDelta(arg.bits_per_pixel_chan))
-            }
-
-            Ok(Self {
-                msg,
-                initial_img,
-                modified_img: ImgPaths::new_any(args.info.modified_img),
-                bits,
-                ty,
-            })
-        } else {
-            Err(Error::Other(
-                "Cannot convert into args: command is not a delta hide.".into(),
-            ))
-        }
-    }
-}
-
-impl TryFrom<PicArgs> for algo::AvgSumHider {
-    type Error = steganography::Error;
-
-    fn try_from(args: PicArgs) -> Result<Self> {
-        if let PicCmd::AvgSumHide { msg, bits_per_chunk, chunk_size } = args.cmd {
-            let (msg, ty) = msg.into_pair()?;
-            let initial_img = Cli::check_init_img(args.info.initial_img)?;
-            Cli::check_consist_len(&initial_img, &args.info.modified_img)?;
-
-            Ok(Self {
-                msg,
-                initial_img,
-                modified_img: ImgPaths::new_any(args.info.modified_img),
-                bits_per_chunk,
-                chunk_size,
-                ty,
-            })
-        } else {
-            Err(Error::Other(
-                "Cannot convert into args: command is not an avg sum hide.".into(),
-            ))
-        }
-    }
-}
-
-impl TryFrom<PicArgs> for algo::DeltaRevealer {
-    type Error = steganography::Error;
-
-    fn try_from(args: PicArgs) -> Result<Self> {
-        if let PicCmd::DeltaReveal { save, arg } = args.cmd {
-            let initial_img = Cli::check_init_img(args.info.initial_img)?;
-            Cli::check_consist_len(&initial_img, &args.info.modified_img)?;
-            let modified_img = Cli::check_mod_img(args.info.modified_img)?;
-
-            Ok(Self {
-                initial_img,
-                modified_img,
-                save_path: save.save,
-                bits: arg.bits_per_pixel_chan,
-            })
-        } else {
-            Err(Error::Other(
-                "Cannot convert into args: command is not a delta reveal.".into(),
-            ))
-        }
-    }
-}
-
-impl TryFrom<PicArgs> for algo::AvgSumRevealer {
-    type Error = steganography::Error;
-
-    fn try_from(args: PicArgs) -> Result<Self> {
-        if let PicCmd::AvgSumReveal { save } = args.cmd {
-            let modified_img = Cli::check_mod_img(args.info.modified_img)?;
-
-            Ok(Self { modified_img, save_path: save.save })
-        } else {
-            Err(Error::Other(
-                "Cannot convert into args: command is not an avg sum reveal.".into(),
-            ))
-        }
-    }
-}
-
 impl PicArgs {
-    pub fn less_sign_hide(self) -> Result<()> {
-        let PicCmd::LessSignificantHide { msg, bits, gray } = self.cmd else {
-            return Err(Error::Other("The command is not a less significant hide.".into()))
-        };
+    fn hide<H>(info: Info, msg: Msg, header: H, method: H) -> Result<()>
+    where
+        H: Hider<Cover = (), Stego = RgbImage> + MethodParams,
+    {
         let (msg, ty) = msg.into_pair()?;
-        let initial_img = Cli::check_init_img(self.info.initial_img)?;
-        Cli::check_consist_len(&initial_img, &self.info.modified_img)?;
-        let modified_img = ImgPaths::new_any(self.info.modified_img);
+        let initial_img = Cli::check_init_img(info.initial_img)?;
+        Cli::check_consist_len(&initial_img, &info.modified_img)?;
+        let modified_img = ImgPaths::new_any(info.modified_img);
 
         let mut r = &msg[..];
         let mut filler = RngFiller::new(rand::rng());
         let mut src = PayloadSrc::new(&mut r, &mut filler);
-        let (header, method) = (LessSign::header(gray), LessSign::new(bits, gray)?);
         let len = msg.len() as u64;
         algo::hide_imgs(header, method, &mut src, len, ty, &initial_img, &modified_img)
     }
 
+    fn wrong_cmd(name: &str) -> Error {
+        Error::Other(format!("The command is not a {name}."))
+    }
+
+    pub fn delta_hide(self) -> Result<()> {
+        let PicCmd::DeltaHide { msg, arg } = self.cmd else {
+            return Err(Self::wrong_cmd("delta hide"))
+        };
+        let method = Delta::new(arg.bits_per_pixel_chan)?;
+        Self::hide(self.info, msg, Delta::header(), method)
+    }
+
+    pub fn delta_reveal(self) -> Result<()> {
+        let PicCmd::DeltaReveal { save } = self.cmd else {
+            return Err(Self::wrong_cmd("delta reveal"))
+        };
+        let initial_img = Cli::check_init_img(self.info.initial_img)?;
+        Cli::check_consist_len(&initial_img, &self.info.modified_img)?;
+        let modified_img = Cli::check_mod_img(self.info.modified_img)?;
+
+        let mut msg = vec![];
+        let dst = PayloadDst::new(&mut msg);
+        let ty = algo::reveal_imgs_with_covers(
+            Delta::header(),
+            &initial_img,
+            &modified_img,
+            dst,
+        )?;
+        ty.do_action(msg, save.save)
+    }
+
+    pub fn avg_sum_hide(self) -> Result<()> {
+        let PicCmd::AvgSumHide { msg, bits_per_chunk, chunk_size } = self.cmd else {
+            return Err(Self::wrong_cmd("avg sum hide"))
+        };
+        let method = AvgSum::new(bits_per_chunk, chunk_size)?;
+        Self::hide(self.info, msg, AvgSum::header(), method)
+    }
+
+    pub fn avg_sum_reveal(self) -> Result<()> {
+        let PicCmd::AvgSumReveal { save } = self.cmd else {
+            return Err(Self::wrong_cmd("avg sum reveal"))
+        };
+        let modified_img = Cli::check_mod_img(self.info.modified_img)?;
+
+        let mut msg = vec![];
+        let dst = PayloadDst::new(&mut msg);
+        let ty = algo::reveal_imgs(|_| AvgSum::header(), &modified_img, dst)?;
+        ty.do_action(msg, save.save)
+    }
+
+    pub fn less_sign_hide(self) -> Result<()> {
+        let PicCmd::LessSignificantHide { msg, bits, gray } = self.cmd else {
+            return Err(Self::wrong_cmd("less significant hide"))
+        };
+        let method = LessSign::new(bits, gray)?;
+        Self::hide(self.info, msg, LessSign::header(gray), method)
+    }
+
     pub fn less_sign_reveal(self) -> Result<()> {
         let PicCmd::LessSignificantReveal { save, gray, color } = self.cmd else {
-            return Err(Error::Other(
-                "The command is not a less significant reveal.".into(),
-            ))
+            return Err(Self::wrong_cmd("less significant reveal"))
         };
         let modified_img = Cli::check_mod_img(self.info.modified_img)?;
 

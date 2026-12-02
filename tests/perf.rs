@@ -11,14 +11,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use image::{Rgb, RgbImage};
 use rand::RngCore;
-use steganography::MsgType;
 use steganography::payload::{Filler, PayloadDst, PayloadSrc, RngFiller, ZeroFiller};
 use steganography::png::ImgPaths;
 use steganography::png::algo::{
-    AvgSumHider, AvgSumRevealer, DeltaHider, DeltaRevealer, LessSign, hide_imgs,
-    reveal_imgs,
+    AvgSum, Delta, LessSign, hide_imgs, reveal_imgs, reveal_imgs_with_covers,
 };
 use steganography::reader::ConstBufReader;
+use steganography::stego::{Hider, MethodParams};
 use steganography::text::csv::{CsvReader, CsvWriter};
 use steganography::text::price::{FracVariation, PricePostfixInfo};
 use steganography::text::s3::{S3Full, S3FullReader};
@@ -28,6 +27,7 @@ use steganography::text::str_writer::WriterFmt;
 use steganography::text::time::TimeFormat;
 use steganography::text::{RepeatCharHider, RepeatCharRevealer, RepeatConstTypo};
 use steganography::writer::IterByteWriter;
+use steganography::{MsgType, Result};
 
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -190,6 +190,17 @@ fn noisy_img(w: u32, h: u32) -> RgbImage {
     })
 }
 
+fn png_hide<H>(header: H, method: H, msg: &[u8], inits: Vec<String>, mods: Vec<String>)
+where
+    H: Hider<Cover = (), Stego = RgbImage> + MethodParams,
+{
+    let mut r = msg;
+    let mut filler = RngFiller::new(rand::rng());
+    let mut src = PayloadSrc::new(&mut r, &mut filler);
+    let (len, mods) = (msg.len() as u64, ImgPaths::new(mods));
+    hide_imgs(header, method, &mut src, len, MsgType::Txt, &inits, &mods).unwrap();
+}
+
 /// Public png hide / reveal (with file io); `png_io` is open + save alone, for the io share.
 #[test]
 #[ignore]
@@ -217,45 +228,26 @@ fn perf_png() {
 
     let inits = || vec![input.clone()];
     let mods = || vec![output.clone()];
+    let reveal = |f: &dyn Fn(PayloadDst) -> Result<MsgType>| {
+        let mut got = vec![];
+        assert_eq!(f(PayloadDst::new(&mut got)).unwrap(), MsgType::Txt);
+        got
+    };
 
     report.measure("delta hide bits=2", msg.len(), REPS, || {
-        let hider = DeltaHider {
-            msg: msg.clone(),
-            initial_img: inits(),
-            modified_img: ImgPaths::new(mods()),
-            bits: 2,
-            ty: MsgType::Txt,
-        };
-        hider.hide().unwrap();
+        png_hide(Delta::header(), Delta::new(2).unwrap(), &msg, inits(), mods())
     });
-    let (got, _) = report.measure("delta reveal bits=2", msg.len(), REPS, || {
-        let revealer = DeltaRevealer {
-            initial_img: inits(),
-            modified_img: mods(),
-            save_path: None,
-            bits: 2,
-        };
-        revealer.reveal().unwrap()
+    let got = report.measure("delta reveal bits=2", msg.len(), REPS, || {
+        reveal(&|dst| reveal_imgs_with_covers(Delta::header(), &inits(), &mods(), dst))
     });
     assert!(got == msg, "delta: roundtrip mismatch");
 
     report.measure("avg_sum hide bits=2 chunk=4", msg.len(), REPS, || {
-        let hider = AvgSumHider {
-            msg: msg.clone(),
-            ty: MsgType::Txt,
-            initial_img: inits(),
-            modified_img: ImgPaths::new(mods()),
-            bits_per_chunk: 2,
-            chunk_size: 4,
-        };
-        hider.hide().unwrap();
+        png_hide(AvgSum::header(), AvgSum::new(2, 4).unwrap(), &msg, inits(), mods())
     });
-    let (got, _) =
-        report.measure("avg_sum reveal bits=2 chunk=4", msg.len(), REPS, || {
-            AvgSumRevealer { modified_img: mods(), save_path: None }
-                .reveal()
-                .unwrap()
-        });
+    let got = report.measure("avg_sum reveal bits=2 chunk=4", msg.len(), REPS, || {
+        reveal(&|dst| reveal_imgs(|_| AvgSum::header(), &mods(), dst))
+    });
     assert!(got == msg, "avg_sum: roundtrip mismatch");
 
     for gray in [false, true] {
@@ -263,21 +255,17 @@ fn perf_png() {
             format!("less_sign {op} bits=2{}", if gray { " gray" } else { "" })
         };
         report.measure(&name("hide"), msg.len(), REPS, || {
-            let mut r = &msg[..];
-            let mut filler = RngFiller::new(rand::rng());
-            let mut src = PayloadSrc::new(&mut r, &mut filler);
-            let (header, method) =
-                (LessSign::header(gray), LessSign::new(2, gray).unwrap());
-            let (len, mods) = (msg.len() as u64, ImgPaths::new(mods()));
-            hide_imgs(header, method, &mut src, len, MsgType::Txt, &inits(), &mods)
-                .unwrap();
+            png_hide(
+                LessSign::header(gray),
+                LessSign::new(2, gray).unwrap(),
+                &msg,
+                inits(),
+                mods(),
+            )
         });
         let got = report.measure(&name("reveal"), msg.len(), REPS, || {
-            let mut got = vec![];
             let header = |img: &_| LessSign::header(LessSign::detect_gray(img));
-            let ty = reveal_imgs(header, &mods(), PayloadDst::new(&mut got)).unwrap();
-            assert_eq!(ty, MsgType::Txt);
-            got
+            reveal(&|dst| reveal_imgs(header, &mods(), dst))
         });
         assert!(got == msg, "less_sign gray={gray}: roundtrip mismatch");
     }

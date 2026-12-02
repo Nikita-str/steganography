@@ -17,10 +17,6 @@ pub enum Error {
         "Inconsistent lenght of modified paths, `--modt` arg should have same amount of paths as `--init`"
     )]
     InconsistModLen,
-    #[error("The delta {0} is too big, should be no more than {MAX_BIT_PER_CHAN}")]
-    TooBigDelta(u8),
-    #[error("The msg is too big(no more than 4GB)")]
-    TooBigMsg,
     #[error("Image save error: {0}")]
     ImageSave(Box<ImageError>),
     #[error("Image open error ({0}): {1}")]
@@ -77,17 +73,12 @@ pub enum Error {
     SlotUnitMismatch,
     #[error("Bits per slot {0} is out of range 1..={MAX_BIT_PER_CHAN}")]
     InvalidBits(u8),
+    #[error(
+        "AvgSum params are out of range: bits {bits} (1..=6), chunk size {chunk_size} (1..=64)"
+    )]
+    InvalidAvgSumParams { bits: u8, chunk_size: u8 },
     #[error("{0}")]
     Other(String),
-}
-impl Error {
-    pub fn test_too_big_msg(msg_len: usize) -> Result<()> {
-        if msg_len > u32::MAX as usize {
-            Err(Error::TooBigMsg)
-        } else {
-            Ok(())
-        }
-    }
 }
 impl From<std::io::Error> for Error {
     fn from(err: std::io::Error) -> Self {

@@ -1,7 +1,6 @@
 mod cli;
 use clap::Parser;
 use cli::{Cli, CliCmd, PicCmd};
-use steganography::png::algo;
 use steganography::prelude::*;
 use steganography::text::{RepeatCharHider, RepeatCharRevealer, RepeatConstTypo};
 
@@ -25,28 +24,10 @@ fn main_inner_err_handle(cli: Cli) -> Result<()> {
 fn main_inner(cli: Cli) -> Result<()> {
     match cli.cmd {
         CliCmd::PicCmd(args) => match args.cmd {
-            PicCmd::DeltaHide { .. } => {
-                let algo: algo::DeltaHider = args.try_into()?;
-                algo.hide()?;
-            }
-
-            PicCmd::DeltaReveal { .. } => {
-                let algo: algo::DeltaRevealer = args.try_into()?;
-                let (msg, ty) = algo.reveal()?;
-                ty.do_action(msg, algo.save_path)?
-            }
-
-            PicCmd::AvgSumHide { .. } => {
-                let algo: algo::AvgSumHider = args.try_into()?;
-                algo.hide()?;
-            }
-
-            PicCmd::AvgSumReveal { .. } => {
-                let algo: algo::AvgSumRevealer = args.try_into()?;
-                let (msg, ty) = algo.reveal()?;
-                ty.do_action(msg, algo.save_path)?
-            }
-
+            PicCmd::DeltaHide { .. } => args.delta_hide()?,
+            PicCmd::DeltaReveal { .. } => args.delta_reveal()?,
+            PicCmd::AvgSumHide { .. } => args.avg_sum_hide()?,
+            PicCmd::AvgSumReveal { .. } => args.avg_sum_reveal()?,
             PicCmd::LessSignificantHide { .. } => args.less_sign_hide()?,
             PicCmd::LessSignificantReveal { .. } => args.less_sign_reveal()?,
         },

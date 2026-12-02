@@ -1,10 +1,10 @@
-//! PNG methods: `*Hider` / `*Revealer` pairs.
+//! PNG methods over `stego::Hider` / `Revealer` (slot = channel, or gray pixel in LessSign).
 //!
-//! - `common`: `hide_imgs` / `reveal_imgs` (sessions over image files), old `hider_loop`;
-//! - `delta`: `DeltaHider` / `DeltaRevealer`;
-//! - `avg_sum`: `AvgSumHider` / `AvgSumRevealer` (+ `AvgSumChunkReader`);
-//! - `less_sign`: `LessSign` (`Hider` / `Revealer`);
-//! - `tests`: hide -> reveal roundtrips with pinned output checksums.
+//! - `common`: `hide_imgs` / `reveal_imgs` / `reveal_imgs_with_covers` (sessions over files);
+//! - `delta`: `Delta` (`±d` in a random direction, reveal needs the initial images);
+//! - `avg_sum`: `AvgSum` (chunk sum `% 2^bits`);
+//! - `less_sign`: `LessSign` (LSB replacement, color / gray);
+//! - `tests`: hide -> reveal roundtrips (files, random in memory, `tests/imgs`).
 
 mod avg_sum;
 mod common;
@@ -14,7 +14,7 @@ mod less_sign;
 #[cfg(test)]
 mod tests;
 
-pub use avg_sum::{AvgSumHider, AvgSumRevealer};
-pub use common::{hide_imgs, reveal_imgs};
-pub use delta::{DeltaHider, DeltaRevealer};
+pub use avg_sum::AvgSum;
+pub use common::{hide_imgs, reveal_imgs, reveal_imgs_with_covers};
+pub use delta::Delta;
 pub use less_sign::LessSign;

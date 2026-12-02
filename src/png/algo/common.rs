@@ -6,32 +6,6 @@ use crate::prelude::*;
 use crate::stego::{
     HideSession, Hider, MethodParams, PlainHeader, RevealSession, Revealer,
 };
-use crate::writer::HiderWriter;
-
-pub fn hider_loop<H, F>(
-    writer: &mut H,
-    initial_img: &[String],
-    modified_img: &ImgPaths,
-    mut img_f: F,
-) -> Result<()>
-where
-    H: HiderWriter,
-    F: FnMut(&mut H, &mut RgbImage) -> Result<()>,
-{
-    for (index, path) in initial_img.iter().enumerate() {
-        let mut img = Img::open_img(path)?;
-        img_f(writer, &mut img.img)?;
-        img.save_img(modified_img, index)?;
-        if writer.is_done() {
-            break
-        }
-    }
-
-    if !writer.is_done() {
-        return Err(Error::NotEnoughSizeOfInit(writer.bytes_left()))
-    }
-    Ok(())
-}
 
 /// Hides `len` bytes of `src` into the images (plain header in the first one); saves each
 /// used image.
@@ -61,20 +35,47 @@ where
 
 /// `header_method` is chosen by the first image (e.g. LessSign gray detection).
 pub fn reveal_imgs<R>(
-    mut header_method: impl FnMut(&RgbImage) -> R,
+    header_method: impl FnMut(&RgbImage) -> R,
     modified_img: &[String],
-    mut dst: PayloadDst,
+    dst: PayloadDst,
 ) -> Result<MsgType>
 where
     R: Revealer<Cover = (), Stego = RgbImage> + MethodParams,
 {
+    let carriers = modified_img.iter().map(|path| Ok(((), Img::open_img(path)?.img)));
+    reveal_carriers(header_method, carriers, dst)
+}
+
+/// Reveal by (initial, modified) image pairs (Delta).
+pub fn reveal_imgs_with_covers<R>(
+    header_method: R,
+    initial_img: &[String],
+    modified_img: &[String],
+    dst: PayloadDst,
+) -> Result<MsgType>
+where
+    R: Revealer<Cover = RgbImage, Stego = RgbImage> + MethodParams + Clone,
+{
+    let pairs = initial_img.iter().zip(modified_img);
+    let carriers = pairs.map(|(a, b)| Ok((Img::open_img(a)?.img, Img::open_img(b)?.img)));
+    reveal_carriers(|_| header_method.clone(), carriers, dst)
+}
+
+fn reveal_carriers<R>(
+    mut header_method: impl FnMut(&RgbImage) -> R,
+    carriers: impl Iterator<Item = Result<(R::Cover, RgbImage)>>,
+    mut dst: PayloadDst,
+) -> Result<MsgType>
+where
+    R: Revealer<Stego = RgbImage> + MethodParams,
+    R::Cover: Sized,
+{
     let mut session = None;
-    for path in modified_img {
-        let img = Img::open_img(path)?;
-        let session = session.get_or_insert_with(|| {
-            RevealSession::new(PlainHeader, header_method(&img.img))
-        });
-        if session.next(&mut dst, &(), &img.img)?.is_break() {
+    for carrier in carriers {
+        let (cover, img) = carrier?;
+        let session = session
+            .get_or_insert_with(|| RevealSession::new(PlainHeader, header_method(&img)));
+        if session.next(&mut dst, &cover, &img)?.is_break() {
             break
         }
     }

@@ -51,9 +51,27 @@ impl<'a> PayloadSrc<'a> {
         Ok(bits | (self.filler.bits(n - real) << real))
     }
 
+    /// `take_or_fill` for one slot of `n > 0` bits: `None` if no payload bits are left.
+    #[inline]
+    pub fn take_slot(&mut self, n: u8) -> Result<Option<u64>> {
+        let (bits, real) = self.take(n)?;
+        if real == 0 {
+            return Ok(None)
+        }
+        if real == n {
+            return Ok(Some(bits))
+        }
+        Ok(Some(bits | (self.filler.bits(n - real) << real)))
+    }
+
+    /// Filler bits; also the hider's randomness (directions, channel choice).
     #[inline]
     pub fn fill_bits(&mut self, n: u8) -> u64 {
         self.filler.bits(n)
+    }
+
+    pub fn filler(&mut self) -> &mut dyn Filler {
+        self.filler
     }
 
     /// Looks ahead: `true` if no payload bits are left.

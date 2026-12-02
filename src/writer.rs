@@ -108,17 +108,3 @@ impl<I: Iterator<Item = u8>> IterByteWriter<I> {
         &mut self.iter
     }
 }
-impl<I: Iterator<Item = u8>> HiderWriter for IterByteWriter<I> {
-    fn is_done(&self) -> bool {
-        self.is_done()
-    }
-
-    fn bytes_left(&mut self) -> usize {
-        self.iter_mut().fold(0, |a, _| a + 1)
-    }
-}
-
-pub(crate) trait HiderWriter {
-    fn is_done(&self) -> bool;
-    fn bytes_left(&mut self) -> usize;
-}

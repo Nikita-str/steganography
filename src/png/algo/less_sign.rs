@@ -78,20 +78,9 @@ impl LessSign {
         let (n, keep) = (self.bits, self.keep_mask());
         let slots = Self::slots_from::<GRAY>(img, cur.slot);
         for slot in slots.chunks_exact_mut(Self::slot_len::<GRAY>()) {
-            let (bits, real) = src.take(n)?;
-            if real == 0 {
-                break
-            }
-            let low = if real < n {
-                bits | (src.fill_bits(n - real) << real)
-            } else {
-                bits
-            };
+            let Some(low) = src.take_slot(n)? else { break };
             Self::put_slot::<GRAY>(slot, low as u8, keep);
             cur.slot += 1;
-            if real < n {
-                break
-            }
         }
         Ok(())
     }

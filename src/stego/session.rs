@@ -1,6 +1,6 @@
 use std::ops::ControlFlow;
 
-use crate::payload::{PayloadDst, PayloadSrc, ZeroFiller};
+use crate::payload::{Filler, PayloadDst, PayloadSrc};
 use crate::stego::{Cursor, Header, HeaderData, Hider, MethodParams, Revealer};
 use crate::{Error, MsgType, Result};
 
@@ -53,7 +53,7 @@ impl<H: Hider + MethodParams> HideSession<H> {
     ) -> Result<ControlFlow<()>> {
         let mut cur = Cursor::default();
         if let Some(bytes) = self.header.take() {
-            self.hide_header(&bytes, cover, stego, &mut cur)?;
+            self.hide_header(&bytes, cover, stego, &mut cur, src.filler())?;
         }
         self.method.hide(cover, stego, &mut cur, src)?;
         if !src.is_eof()? {
@@ -84,6 +84,7 @@ impl<H: Hider + MethodParams> HideSession<H> {
         cover: &H::Cover,
         stego: &mut H::Stego,
         cur: &mut Cursor,
+        filler: &mut dyn Filler,
     ) -> Result<()> {
         let need = bytes.len() as u64 * 8;
         let cap = self.header_method.capacity_bits(cover, stego, cur);
@@ -91,8 +92,8 @@ impl<H: Hider + MethodParams> HideSession<H> {
             return Err(Error::HeaderDoesNotFit)
         }
         let mut r = bytes;
-        let mut filler = ZeroFiller;
-        let mut src = PayloadSrc::new(&mut r, &mut filler);
+        // The data filler: the method may take its randomness from it.
+        let mut src = PayloadSrc::new(&mut r, filler);
         self.header_method.hide(cover, stego, cur, &mut src)?;
         if !src.is_eof()? {
             return Err(Error::HeaderDoesNotFit)

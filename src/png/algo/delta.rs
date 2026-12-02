@@ -1,82 +1,112 @@
-use crate::png::prelude::*;
-use crate::png::reader::*;
-use crate::png::writer::*;
+use std::ops::ControlFlow;
+
+use image::RgbImage;
+
+use crate::payload::{PayloadDst, PayloadSrc};
 use crate::prelude::*;
+use crate::stego::{Cursor, HideReport, Hider, MethodParams, ParamBytes, Revealer};
 
-use super::common::hider_loop;
-
-pub struct DeltaHider {
-    pub msg: Vec<u8>,
-
-    pub initial_img: Vec<String>,
-    pub modified_img: ImgPaths,
-
-    /// Bits per pixel channel. (Preferably 1 or 2).
-    /// Not allowed to be more than 4.
-    pub bits: u8,
-    pub ty: MsgType,
+/// A channel changes by `±d` (`d` = `bits` payload bits) in a random direction (forced near
+/// `0` / `255`); reveal by `|cover - stego|`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Delta {
+    bits: u8,
 }
 
-impl DeltaHider {
-    pub fn hide(self) -> Result<()> {
-        let msg_len = self.msg.len();
-        let msg_iter = self.msg.into_iter();
-        let mut msg_writer =
-            DeltaByteMsgWriter::new(msg_len, msg_iter, self.bits, self.ty)?;
+impl Delta {
+    pub const HEADER_BITS: u8 = 1;
 
-        // TODO: it can be paralleled (by images & by chunks of pixels in an image)
-        hider_loop(
-            &mut msg_writer,
-            &self.initial_img,
-            &self.modified_img,
-            |msg_writer, img| {
-                let chan_iter = img.pixels_mut().flat_map(|x| &mut x.0);
-                msg_writer.write(chan_iter);
-                Ok(())
-            },
-        )
+    pub fn new(bits: u8) -> Result<Self> {
+        if !(1..=MAX_BIT_PER_CHAN).contains(&bits) {
+            return Err(Error::InvalidBits(bits))
+        }
+        Ok(Self { bits })
+    }
+
+    /// The method for the header segment.
+    pub fn header() -> Self {
+        Self { bits: Self::HEADER_BITS }
+    }
+
+    pub fn bits(&self) -> u8 {
+        self.bits
+    }
+
+    #[inline(always)]
+    fn shift(v: u8, d: u8, up: bool) -> u8 {
+        let (can_up, can_down) = (v <= u8::MAX - d, v >= d);
+        if can_up && (up || !can_down) { v + d } else { v - d }
     }
 }
 
-pub struct DeltaRevealer {
-    pub initial_img: Vec<String>,
-    pub modified_img: Vec<String>,
-    pub save_path: Option<String>,
-    pub bits: u8,
-}
-impl DeltaRevealer {
-    pub fn reveal(&self) -> Result<(Vec<u8>, MsgType)> {
-        let mut msg_reader = DeltaByteMsgReader::new(self.bits);
+impl Hider for Delta {
+    type Cover = ();
+    type Stego = RgbImage;
 
-        // TODO: it can be paralleled (by images & by chunks of pixels in an image)
-        for (path_a, path_b) in self.initial_img.iter().zip(self.modified_img.iter()) {
-            let img_a = Img::open_img(path_a)?;
-            let img_b = Img::open_img(path_b)?;
-            if img_a.width() != img_b.width() || img_a.height() != img_b.height() {
-                return Err(Error::ImageInconsistentSize(
-                    img_a.width(),
-                    img_a.height(),
-                    img_b.width(),
-                    img_b.height(),
-                ))
+    fn capacity_bits(&self, _: &(), stego: &RgbImage, cur: &Cursor) -> Option<u64> {
+        Some((stego.len() as u64).saturating_sub(cur.slot) * self.bits as u64)
+    }
+
+    fn hide(
+        &self,
+        _: &(),
+        stego: &mut RgbImage,
+        cur: &mut Cursor,
+        src: &mut PayloadSrc,
+    ) -> Result<HideReport> {
+        let start = src.bits_taken();
+        let (mut dirs, mut dirs_left) = (0u64, 0u8);
+        for chan in stego.get_mut(cur.slot as usize..).unwrap_or_default() {
+            let Some(d) = src.take_slot(self.bits)? else { break };
+            cur.slot += 1;
+            if dirs_left == 0 {
+                (dirs, dirs_left) = (src.fill_bits(64), 64);
             }
+            *chan = Self::shift(*chan, d as u8, dirs & 1 != 0);
+            (dirs, dirs_left) = (dirs >> 1, dirs_left - 1);
+        }
+        Ok(HideReport { bits: src.bits_taken() - start })
+    }
+}
 
-            let chan_iter_a = img_a.img.pixels().flat_map(|x| &x.0).cloned();
-            let chan_iter_b = img_b.img.pixels().flat_map(|x| &x.0).cloned();
-            let chan_pair_iter = chan_iter_a.zip(chan_iter_b);
-            msg_reader.read(chan_pair_iter)?;
+impl Revealer for Delta {
+    type Cover = RgbImage;
+    type Stego = RgbImage;
 
-            if msg_reader.is_finished() {
-                break
+    fn reveal(
+        &self,
+        cover: &RgbImage,
+        stego: &RgbImage,
+        cur: &mut Cursor,
+        dst: &mut PayloadDst,
+    ) -> Result<ControlFlow<()>> {
+        if cover.dimensions() != stego.dimensions() {
+            let ((w0, h0), (w1, h1)) = (cover.dimensions(), stego.dimensions());
+            return Err(Error::ImageInconsistentSize(w0, h0, w1, h1))
+        }
+        let start = cur.slot as usize;
+        let pairs = cover.get(start..).unwrap_or_default().iter();
+        for (a, b) in pairs.zip(stego.get(start..).unwrap_or_default()) {
+            cur.slot += 1;
+            if dst.put(a.abs_diff(*b) as u64, self.bits)?.is_break() {
+                return Ok(ControlFlow::Break(()))
             }
         }
+        Ok(ControlFlow::Continue(()))
+    }
+}
 
-        let Some(ty) = msg_reader.ty() else {
-            return Err(Error::UnreadedHeader)
-        };
-        let Some(msg) = msg_reader.take_msg() else {
-            return Err(Error::UnreadedHeader)
-        };
-        Ok((msg, ty))
+impl MethodParams for Delta {
+    fn to_params(&self) -> ParamBytes {
+        let mut params = ParamBytes::default();
+        params[0] = self.bits;
+        params
+    }
+
+    fn from_params(params: &ParamBytes) -> Result<Self> {
+        if params[1..].iter().any(|b| *b != 0) {
+            return Err(Error::InvalidHeader("unused Delta params are not zero"))
+        }
+        Self::new(params[0])
     }
 }

@@ -7,7 +7,9 @@ use super::*;
 use crate::payload::{PayloadDst, PayloadSrc, RngFiller};
 use crate::png::prelude::*;
 use crate::prelude::*;
-use crate::stego::{HideSession, MethodParams, PlainHeader, RevealSession};
+use crate::stego::{
+    Cursor, HideSession, Hider, MethodParams, PlainHeader, RevealSession, Revealer,
+};
 
 const MSG: &[u8] = b"Roundtrip message for the png methods: 0123456789!";
 
@@ -34,68 +36,127 @@ fn make_imgs(dir: &Path, n: u32, w: u32, h: u32) -> (Vec<String>, Vec<String>) {
     (inputs, outputs)
 }
 
-fn delta(name: &str, n: u32, w: u32, bits: u8) {
-    let dir = tmp_dir(name);
-    let (inputs, outputs) = make_imgs(&dir, n, w, w);
-    let hider = DeltaHider {
-        msg: MSG.to_vec(),
-        initial_img: inputs.clone(),
-        modified_img: ImgPaths::new(outputs.clone()),
-        bits,
-        ty: MsgType::Txt,
-    };
-    hider.hide().unwrap();
-
-    let revealer = DeltaRevealer {
-        initial_img: inputs,
-        modified_img: outputs,
-        save_path: None,
-        bits,
-    };
-    let (msg, ty) = revealer.reveal().unwrap();
-    assert_eq!(msg, MSG);
-    assert_eq!(ty as u8, MsgType::Txt as u8);
+fn test_img(name: &str) -> RgbImage {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/imgs").join(name);
+    image::open(path).unwrap().to_rgb8()
 }
 
-fn avg_sum(name: &str, n: u32, w: u32, bits_per_chunk: u8, chunk_size: u8) {
-    let dir = tmp_dir(name);
-    let (inputs, outputs) = make_imgs(&dir, n, w, w);
-    let hider = AvgSumHider {
-        msg: MSG.to_vec(),
-        ty: MsgType::File,
-        initial_img: inputs,
-        modified_img: ImgPaths::new(outputs.clone()),
-        bits_per_chunk,
-        chunk_size,
-    };
-    hider.hide().unwrap();
-
-    let revealer = AvgSumRevealer { modified_img: outputs, save_path: None };
-    let (msg, ty) = revealer.reveal().unwrap();
-    assert_eq!(msg, MSG);
-    assert_eq!(ty as u8, MsgType::File as u8);
-}
-
-fn less_sign(name: &str, n: u32, w: u32, bits: u8, gray: bool) {
+fn hide_files<H>(
+    name: &str,
+    n: u32,
+    w: u32,
+    header: H,
+    method: H,
+) -> (Vec<String>, Vec<String>)
+where
+    H: Hider<Cover = (), Stego = RgbImage> + MethodParams,
+{
     let dir = tmp_dir(name);
     let (inputs, outputs) = make_imgs(&dir, n, w, w);
     let mut r = MSG;
     let mut filler = RngFiller::new(rand::rng());
     let mut src = PayloadSrc::new(&mut r, &mut filler);
-    let (header, method) = (LessSign::header(gray), LessSign::new(bits, gray).unwrap());
     let modified = ImgPaths::new(outputs.clone());
     let len = MSG.len() as u64;
     hide_imgs(header, method, &mut src, len, MsgType::Txt, &inputs, &modified).unwrap();
-
-    let mut msg = vec![];
-    let header = |img: &_| LessSign::header(LessSign::detect_gray(img));
-    let ty = reveal_imgs(header, &outputs, PayloadDst::new(&mut msg)).unwrap();
-    assert_eq!(msg, MSG);
-    assert_eq!(ty, MsgType::Txt);
+    (inputs, outputs)
 }
 
-fn noisy_img(rng: &mut impl Rng, w: u32, h: u32) -> RgbImage {
-    RgbImage::from_fn(w, h, |_, _| Rgb(rng.random()))
+fn check_revealed(msg: &[u8], ty: Result<MsgType>) {
+    assert_eq!(ty.unwrap(), MsgType::Txt);
+    assert_eq!(msg, MSG);
+}
+
+fn delta_files(name: &str, n: u32, w: u32, bits: u8) {
+    let (inputs, outputs) =
+        hide_files(name, n, w, Delta::header(), Delta::new(bits).unwrap());
+    let mut msg = vec![];
+    let dst = PayloadDst::new(&mut msg);
+    let ty = reveal_imgs_with_covers(Delta::header(), &inputs, &outputs, dst);
+    check_revealed(&msg, ty);
+}
+
+fn avg_sum_files(name: &str, n: u32, w: u32, bits: u8, chunk_size: u8) {
+    let method = AvgSum::new(bits, chunk_size).unwrap();
+    let (_, outputs) = hide_files(name, n, w, AvgSum::header(), method);
+    let mut msg = vec![];
+    let ty = reveal_imgs(|_| AvgSum::header(), &outputs, PayloadDst::new(&mut msg));
+    check_revealed(&msg, ty);
+}
+
+fn less_sign_files(name: &str, n: u32, w: u32, bits: u8, gray: bool) {
+    let method = LessSign::new(bits, gray).unwrap();
+    let (_, outputs) = hide_files(name, n, w, LessSign::header(gray), method);
+    let mut msg = vec![];
+    let header = |img: &_| LessSign::header(LessSign::detect_gray(img));
+    let ty = reveal_imgs(header, &outputs, PayloadDst::new(&mut msg));
+    check_revealed(&msg, ty);
+}
+
+/// The number of used images; `None`: capacity exceeded.
+fn hide_mem<H>(header: H, method: H, data: &[u8], imgs: &mut [RgbImage]) -> Option<usize>
+where
+    H: Hider<Cover = (), Stego = RgbImage> + MethodParams,
+{
+    let len = data.len() as u64;
+    let mut s =
+        HideSession::new(&PlainHeader, header, method, MsgType::File, len).unwrap();
+    let mut r = data;
+    let mut filler = RngFiller::new(rand::rng());
+    let mut src = PayloadSrc::new(&mut r, &mut filler);
+    let mut used = 0;
+    for img in imgs.iter_mut() {
+        used += 1;
+        if s.next(&mut src, &(), img).unwrap().is_break() {
+            break
+        }
+    }
+    match s.finish(&mut src) {
+        Ok(()) => Some(used),
+        Err(Error::CapacityExceeded { .. }) => None,
+        Err(err) => panic!("{err:?}"),
+    }
+}
+
+fn reveal_mem<R>(header: R, covers: &[R::Cover], imgs: &[RgbImage]) -> Vec<u8>
+where
+    R: Revealer<Stego = RgbImage> + MethodParams,
+    R::Cover: Sized,
+{
+    let mut out = vec![];
+    let mut dst = PayloadDst::new(&mut out);
+    let mut s = RevealSession::new(PlainHeader, header);
+    for (cover, img) in covers.iter().zip(imgs) {
+        if s.next(&mut dst, cover, img).unwrap().is_break() {
+            break
+        }
+    }
+    assert_eq!(s.finish(dst).unwrap(), MsgType::File);
+    out
+}
+
+/// Noisy, or (with `bounds`) also flat / only `0` and `255`.
+fn random_img(rng: &mut impl Rng, bounds: bool) -> RgbImage {
+    let (w, h) = (rng.random_range(12..40), rng.random_range(12..40));
+    let flat = [0, u8::MAX, rng.random()][rng.random_range(0..3)];
+    match rng.random_range(0..if bounds { 4 } else { 1 }) {
+        1 => RgbImage::from_pixel(w, h, Rgb([flat; 3])),
+        2 => RgbImage::from_fn(w, h, |_, _| {
+            Rgb(std::array::from_fn(|_| if rng.random() { u8::MAX } else { 0 }))
+        }),
+        _ => RgbImage::from_fn(w, h, |_, _| Rgb(rng.random())),
+    }
+}
+
+fn random_case(rng: &mut impl Rng, bounds: bool) -> (Vec<u8>, Vec<RgbImage>) {
+    let mut data = vec![0; rng.random_range(0..300)];
+    rng.fill_bytes(&mut data);
+    let imgs = (0..rng.random_range(1..4)).map(|_| random_img(rng, bounds)).collect();
+    (data, imgs)
+}
+
+fn assert_untouched_after(imgs: &[RgbImage], orig: &[RgbImage], used: usize) {
+    assert!(imgs[used..] == orig[used..], "the images after the last one are untouched");
 }
 
 #[test]
@@ -104,37 +165,12 @@ fn test_less_sign_random_in_memory() {
     for _ in 0..200 {
         let (bits, gray) = (rng.random_range(1..=MAX_BIT_PER_CHAN), rng.random());
         let method = LessSign::new(bits, gray).unwrap();
-        let mut data = vec![0; rng.random_range(0..300)];
-        rng.fill_bytes(&mut data);
-        let mut imgs = vec![];
-        for _ in 0..rng.random_range(1..4) {
-            let (w, h) = (rng.random_range(12..40), rng.random_range(12..40));
-            imgs.push(noisy_img(&mut rng, w, h));
-        }
+        let (data, mut imgs) = random_case(&mut rng, false);
         let orig = imgs.clone();
-
-        let mut s = HideSession::new(
-            &PlainHeader,
-            LessSign::header(gray),
-            method,
-            MsgType::File,
-            data.len() as u64,
-        )
-        .unwrap();
-        let mut r = &data[..];
-        let mut filler = RngFiller::new(rand::rng());
-        let mut src = PayloadSrc::new(&mut r, &mut filler);
-        let mut used = 0;
-        for img in &mut imgs {
-            used += 1;
-            if s.next(&mut src, &(), img).unwrap().is_break() {
-                break
-            }
-        }
-        if let Err(err) = s.finish(&mut src) {
-            assert!(matches!(err, Error::CapacityExceeded { .. }), "{err:?}");
+        let Some(used) = hide_mem(LessSign::header(gray), method, &data, &mut imgs)
+        else {
             continue
-        }
+        };
 
         let keep = !((1u8 << bits) - 1);
         for (img, orig) in imgs[..used].iter().zip(&orig) {
@@ -144,23 +180,169 @@ fn test_less_sign_random_in_memory() {
                 assert!(img.iter().zip(orig.iter()).all(|(a, b)| a & keep == b & keep));
             }
         }
-        assert!(
-            imgs[used..] == orig[used..],
-            "the images after the last one are untouched"
-        );
+        assert_untouched_after(&imgs, &orig, used);
 
-        let mut out = vec![];
-        let mut dst = PayloadDst::new(&mut out);
         let header = LessSign::header(LessSign::detect_gray(&imgs[0]));
-        let mut s = RevealSession::new(PlainHeader, header);
-        for img in &imgs[..used] {
-            if s.next(&mut dst, &(), img).unwrap().is_break() {
-                break
-            }
-        }
-        assert_eq!(s.finish(dst).unwrap(), MsgType::File);
-        assert_eq!(out, data);
+        assert_eq!(reveal_mem(header, &vec![(); used], &imgs[..used]), data);
     }
+}
+
+#[test]
+fn test_delta_random_in_memory() {
+    let mut rng = rand::rng();
+    for _ in 0..300 {
+        let bits = rng.random_range(1..=MAX_BIT_PER_CHAN);
+        let (data, mut imgs) = random_case(&mut rng, true);
+        let orig = imgs.clone();
+        let method = Delta::new(bits).unwrap();
+        let Some(used) = hide_mem(Delta::header(), method, &data, &mut imgs) else {
+            continue
+        };
+
+        // no wrap-around past `0` / `255`
+        let max = (1u8 << bits) - 1;
+        for (img, orig) in imgs[..used].iter().zip(&orig) {
+            assert!(img.iter().zip(orig.iter()).all(|(a, b)| a.abs_diff(*b) <= max));
+        }
+        assert_untouched_after(&imgs, &orig, used);
+
+        assert_eq!(reveal_mem(Delta::header(), &orig[..used], &imgs[..used]), data);
+    }
+}
+
+/// Each chunk moves in one direction by less than `2^bits` in total.
+fn check_avg_sum_chunks(a: &[u8], b: &[u8], chunk_size: u8, bits: u8) {
+    let chunks = a
+        .chunks_exact(chunk_size as usize)
+        .zip(b.chunks_exact(chunk_size as usize));
+    for (ca, cb) in chunks {
+        let up = ca.iter().zip(cb).any(|(x, y)| y > x);
+        let down = ca.iter().zip(cb).any(|(x, y)| y < x);
+        assert!(!(up && down), "{ca:?} -> {cb:?}");
+        let total: u32 = ca.iter().zip(cb).map(|(x, y)| x.abs_diff(*y) as u32).sum();
+        assert!(total < 1 << bits, "{ca:?} -> {cb:?}");
+    }
+}
+
+#[test]
+fn test_avg_sum_random_in_memory() {
+    let mut rng = rand::rng();
+    let header_chans =
+        16 * 8 / AvgSum::HEADER_BITS as usize * AvgSum::HEADER_CHUNK_SIZE as usize;
+    for _ in 0..300 {
+        let bits = rng.random_range(1..=AvgSum::MAX_BITS);
+        let chunk_size = rng.random_range(1..=AvgSum::MAX_CHUNK_SIZE);
+        let (data, mut imgs) = random_case(&mut rng, true);
+        let orig = imgs.clone();
+        let method = AvgSum::new(bits, chunk_size).unwrap();
+        let Some(used) = hide_mem(AvgSum::header(), method, &data, &mut imgs) else {
+            continue
+        };
+
+        for (i, (img, orig)) in imgs[..used].iter().zip(&orig).enumerate() {
+            let start = if i == 0 {
+                let (hb, hc) = (AvgSum::HEADER_BITS, AvgSum::HEADER_CHUNK_SIZE);
+                check_avg_sum_chunks(
+                    &orig.as_raw()[..header_chans],
+                    &img.as_raw()[..header_chans],
+                    hc,
+                    hb,
+                );
+                header_chans
+            } else {
+                0
+            };
+            check_avg_sum_chunks(
+                &orig.as_raw()[start..],
+                &img.as_raw()[start..],
+                chunk_size,
+                bits,
+            );
+        }
+        assert_untouched_after(&imgs, &orig, used);
+
+        assert_eq!(reveal_mem(AvgSum::header(), &vec![(); used], &imgs[..used]), data);
+    }
+}
+
+fn random_data(len: usize) -> Vec<u8> {
+    let mut data = vec![0; len];
+    rand::rng().fill_bytes(&mut data);
+    data
+}
+
+fn assert_balanced(up: usize, total: usize) {
+    let frac = up as f64 / total as f64;
+    assert!(total > 10_000 && (0.48..0.52).contains(&frac), "up {up} of {total}");
+}
+
+/// The direction is random where both directions fit (was: always towards the middle).
+#[test]
+fn test_delta_direction_unbiased() {
+    let cover = test_img("sky_01_256.png");
+    let header_chans = 16 * 8 / Delta::HEADER_BITS as usize;
+    let bits = 2;
+    let data = random_data((cover.len() - header_chans) * bits as usize / 8);
+    let mut imgs = [cover.clone()];
+    let used = hide_mem(Delta::header(), Delta::new(bits).unwrap(), &data, &mut imgs);
+    assert_eq!(used, Some(1));
+
+    let (mut up, mut total) = (0, 0);
+    for (a, b) in cover.iter().zip(imgs[0].iter()).skip(header_chans) {
+        let d = a.abs_diff(*b);
+        if d != 0 && *a >= d && *a <= u8::MAX - d {
+            total += 1;
+            up += (b > a) as usize;
+        }
+    }
+    assert_balanced(up, total);
+    assert_eq!(reveal_mem(Delta::header(), std::slice::from_ref(&cover), &imgs), data);
+}
+
+/// The direction follows the data (the smaller shift), not the brightness.
+#[test]
+fn test_avg_sum_direction_unbiased() {
+    let cover = test_img("sky_10b_512.png");
+    let header_chans =
+        16 * 8 / AvgSum::HEADER_BITS as usize * AvgSum::HEADER_CHUNK_SIZE as usize;
+    let (bits, chunk_size) = (4, 4);
+    let chunks = (cover.len() - header_chans) / chunk_size;
+    let data = random_data(chunks * bits / 8);
+    let mut imgs = [cover.clone()];
+    let method = AvgSum::new(bits as u8, chunk_size as u8).unwrap();
+    assert_eq!(hide_mem(AvgSum::header(), method, &data, &mut imgs), Some(1));
+
+    let sum = |c: &[u8]| c.iter().map(|x| *x as i32).sum::<i32>();
+    let pairs = cover.as_raw()[header_chans..]
+        .chunks_exact(chunk_size)
+        .zip(imgs[0].as_raw()[header_chans..].chunks_exact(chunk_size));
+    let (mut up, mut total) = (0, 0);
+    for (a, b) in pairs {
+        let free = a.iter().all(|x| (8..=u8::MAX - 8).contains(x));
+        if free && sum(a) != sum(b) {
+            total += 1;
+            up += (sum(b) > sum(a)) as usize;
+        }
+    }
+    assert_balanced(up, total);
+    assert_eq!(reveal_mem(AvgSum::header(), &[()], &imgs), data);
+}
+
+/// A message across two real images.
+#[test]
+fn test_real_imgs_roundtrip() {
+    let covers = [test_img("sky_01_256.png"), test_img("sky_10b_512.png")];
+    let data = random_data(covers[0].len() / 8 + 1000);
+
+    let mut imgs = covers.clone();
+    let used = hide_mem(Delta::header(), Delta::new(1).unwrap(), &data, &mut imgs);
+    assert_eq!(used, Some(2));
+    assert_eq!(reveal_mem(Delta::header(), &covers, &imgs), data);
+
+    let mut imgs = covers.clone();
+    let method = AvgSum::new(1, 1).unwrap();
+    assert_eq!(hide_mem(AvgSum::header(), method, &data, &mut imgs), Some(2));
+    assert_eq!(reveal_mem(AvgSum::header(), &[(), ()], &imgs), data);
 }
 
 #[test]
@@ -186,21 +368,61 @@ fn test_less_sign_params() {
 }
 
 #[test]
+fn test_delta_params() {
+    assert!(matches!(Delta::new(0), Err(Error::InvalidBits(0))));
+    assert!(matches!(Delta::new(5), Err(Error::InvalidBits(5))));
+    for bits in 1..=MAX_BIT_PER_CHAN {
+        let m = Delta::new(bits).unwrap();
+        assert_eq!(Delta::from_params(&m.to_params()).unwrap(), m);
+    }
+    let mut params = Delta::new(2).unwrap().to_params();
+    params[1] = 1;
+    assert!(matches!(Delta::from_params(&params), Err(Error::InvalidHeader(_))));
+}
+
+#[test]
+fn test_delta_reveal_size_mismatch() {
+    let (cover, stego) = (RgbImage::new(4, 4), RgbImage::new(4, 5));
+    let mut out = vec![];
+    let mut dst = PayloadDst::new(&mut out);
+    let res = Delta::header().reveal(&cover, &stego, &mut Cursor::default(), &mut dst);
+    assert!(matches!(res, Err(Error::ImageInconsistentSize(4, 4, 4, 5))));
+}
+
+#[test]
+fn test_avg_sum_params() {
+    for (bits, chunk_size) in [(0, 8), (7, 8), (4, 0), (4, 65)] {
+        let res = AvgSum::new(bits, chunk_size);
+        assert!(
+            matches!(res, Err(Error::InvalidAvgSumParams { .. })),
+            "{bits} {chunk_size}"
+        );
+    }
+    for (bits, chunk_size) in [(1, 1), (6, 64), (3, 5)] {
+        let m = AvgSum::new(bits, chunk_size).unwrap();
+        assert_eq!(AvgSum::from_params(&m.to_params()).unwrap(), m);
+    }
+    let mut params = AvgSum::new(2, 4).unwrap().to_params();
+    params[2] = 1;
+    assert!(matches!(AvgSum::from_params(&params), Err(Error::InvalidHeader(_))));
+}
+
+#[test]
 fn test_delta_roundtrip() {
-    delta("delta_one", 1, 40, 2);
-    delta("delta_multi", 3, 12, 1);
+    delta_files("delta_one", 1, 40, 2);
+    delta_files("delta_multi", 3, 12, 1);
 }
 
 #[test]
 fn test_avg_sum_roundtrip() {
-    avg_sum("avg_sum_one", 1, 40, 3, 4);
-    avg_sum("avg_sum_multi", 3, 12, 2, 2);
+    avg_sum_files("avg_sum_one", 1, 40, 3, 4);
+    avg_sum_files("avg_sum_multi", 3, 12, 2, 2);
 }
 
 #[test]
 fn test_less_sign_roundtrip() {
-    less_sign("less_sign_one", 1, 40, 2, false);
-    less_sign("less_sign_multi", 3, 12, 1, false);
-    less_sign("less_sign_gray_one", 1, 40, 3, true);
-    less_sign("less_sign_gray_multi", 3, 12, 2, true);
+    less_sign_files("less_sign_one", 1, 40, 2, false);
+    less_sign_files("less_sign_multi", 3, 12, 1, false);
+    less_sign_files("less_sign_gray_one", 1, 40, 3, true);
+    less_sign_files("less_sign_gray_multi", 3, 12, 2, true);
 }
