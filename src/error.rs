@@ -73,6 +73,10 @@ pub enum Error {
     InvalidHeader(&'static str),
     #[error("The payload length differs from the length in the header")]
     PayloadLenMismatch,
+    #[error("The header and the data segments have different slot units")]
+    SlotUnitMismatch,
+    #[error("Bits per slot {0} is out of range 1..={MAX_BIT_PER_CHAN}")]
+    InvalidBits(u8),
     #[error("{0}")]
     Other(String),
 }

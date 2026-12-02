@@ -2,7 +2,8 @@ use std::borrow::Cow;
 
 use clap::{Parser, Subcommand};
 
-use steganography::png::algo;
+use steganography::payload::{PayloadDst, PayloadSrc, RngFiller};
+use steganography::png::algo::{self, LessSign};
 use steganography::png::prelude::*;
 use steganography::prelude::*;
 use steganography::text::RepeatConstTypo;
@@ -162,6 +163,14 @@ pub enum PicCmd {
     LessSignificantReveal {
         #[command(flatten)]
         save: SaveArg,
+
+        #[arg(long, conflicts_with = "color")]
+        /// Read in the grayscale mode (default: detected by the first image).
+        gray: bool,
+
+        #[arg(long)]
+        /// Read in the color mode (default: detected by the first image).
+        color: bool,
     },
 }
 
@@ -320,46 +329,38 @@ impl TryFrom<PicArgs> for algo::AvgSumRevealer {
     }
 }
 
-impl TryFrom<PicArgs> for algo::LessSignHider<Vec<u8>> {
-    type Error = steganography::Error;
+impl PicArgs {
+    pub fn less_sign_hide(self) -> Result<()> {
+        let PicCmd::LessSignificantHide { msg, bits, gray } = self.cmd else {
+            return Err(Error::Other("The command is not a less significant hide.".into()))
+        };
+        let (msg, ty) = msg.into_pair()?;
+        let initial_img = Cli::check_init_img(self.info.initial_img)?;
+        Cli::check_consist_len(&initial_img, &self.info.modified_img)?;
+        let modified_img = ImgPaths::new_any(self.info.modified_img);
 
-    fn try_from(args: PicArgs) -> Result<Self> {
-        if let PicCmd::LessSignificantHide { msg, bits, gray } = args.cmd {
-            let (msg, ty) = msg.into_pair()?;
-            let initial_img = Cli::check_init_img(args.info.initial_img)?;
-            Cli::check_consist_len(&initial_img, &args.info.modified_img)?;
-
-            Ok(Self {
-                msg,
-                ty,
-                initial_img,
-                modified_img: ImgPaths::new_any(args.info.modified_img),
-                bits,
-                gray,
-            })
-        } else {
-            Err(Error::Other(
-                "Cannot convert into args: command is not a less significant hide."
-                    .into(),
-            ))
-        }
+        let mut r = &msg[..];
+        let mut filler = RngFiller::new(rand::rng());
+        let mut src = PayloadSrc::new(&mut r, &mut filler);
+        let (header, method) = (LessSign::header(gray), LessSign::new(bits, gray)?);
+        let len = msg.len() as u64;
+        algo::hide_imgs(header, method, &mut src, len, ty, &initial_img, &modified_img)
     }
-}
 
-impl TryFrom<PicArgs> for algo::LessSignRevealer {
-    type Error = steganography::Error;
-
-    fn try_from(args: PicArgs) -> Result<Self> {
-        if let PicCmd::LessSignificantReveal { save } = args.cmd {
-            let modified_img = Cli::check_mod_img(args.info.modified_img)?;
-
-            Ok(Self { modified_img, save_path: save.save })
-        } else {
-            Err(Error::Other(
-                "Cannot convert into args: command is not a less significant reveal."
-                    .into(),
+    pub fn less_sign_reveal(self) -> Result<()> {
+        let PicCmd::LessSignificantReveal { save, gray, color } = self.cmd else {
+            return Err(Error::Other(
+                "The command is not a less significant reveal.".into(),
             ))
-        }
+        };
+        let modified_img = Cli::check_mod_img(self.info.modified_img)?;
+
+        let mode = |img: &_| gray || (!color && LessSign::detect_gray(img));
+        let mut msg = vec![];
+        let dst = PayloadDst::new(&mut msg);
+        let ty =
+            algo::reveal_imgs(|img| LessSign::header(mode(img)), &modified_img, dst)?;
+        ty.do_action(msg, save.save)
     }
 }
 

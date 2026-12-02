@@ -71,4 +71,9 @@ pub type ParamBytes = [u8; METHOD_PARAMS_LEN];
 pub trait MethodParams: Sized {
     fn to_params(&self) -> ParamBytes;
     fn from_params(params: &ParamBytes) -> Result<Self>;
+
+    /// Segments in one carrier need the same slot unit (e.g. LessSign: channel vs gray pixel).
+    fn same_slot_unit(&self, _other: &Self) -> bool {
+        true
+    }
 }

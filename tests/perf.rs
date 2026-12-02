@@ -15,8 +15,8 @@ use steganography::MsgType;
 use steganography::payload::{Filler, PayloadDst, PayloadSrc, RngFiller, ZeroFiller};
 use steganography::png::ImgPaths;
 use steganography::png::algo::{
-    AvgSumHider, AvgSumRevealer, DeltaHider, DeltaRevealer, LessSignHider,
-    LessSignRevealer,
+    AvgSumHider, AvgSumRevealer, DeltaHider, DeltaRevealer, LessSign, hide_imgs,
+    reveal_imgs,
 };
 use steganography::reader::ConstBufReader;
 use steganography::text::csv::{CsvReader, CsvWriter};
@@ -263,20 +263,21 @@ fn perf_png() {
             format!("less_sign {op} bits=2{}", if gray { " gray" } else { "" })
         };
         report.measure(&name("hide"), msg.len(), REPS, || {
-            let hider = LessSignHider {
-                msg: msg.clone(),
-                ty: MsgType::Txt,
-                initial_img: inits(),
-                modified_img: ImgPaths::new(mods()),
-                bits: 2,
-                gray,
-            };
-            hider.transmute_msg().hide().unwrap();
+            let mut r = &msg[..];
+            let mut filler = RngFiller::new(rand::rng());
+            let mut src = PayloadSrc::new(&mut r, &mut filler);
+            let (header, method) =
+                (LessSign::header(gray), LessSign::new(2, gray).unwrap());
+            let (len, mods) = (msg.len() as u64, ImgPaths::new(mods()));
+            hide_imgs(header, method, &mut src, len, MsgType::Txt, &inits(), &mods)
+                .unwrap();
         });
-        let (got, _) = report.measure(&name("reveal"), msg.len(), REPS, || {
-            LessSignRevealer { modified_img: mods(), save_path: None }
-                .reveal()
-                .unwrap()
+        let got = report.measure(&name("reveal"), msg.len(), REPS, || {
+            let mut got = vec![];
+            let header = |img: &_| LessSign::header(LessSign::detect_gray(img));
+            let ty = reveal_imgs(header, &mods(), PayloadDst::new(&mut got)).unwrap();
+            assert_eq!(ty, MsgType::Txt);
+            got
         });
         assert!(got == msg, "less_sign gray={gray}: roundtrip mismatch");
     }

@@ -47,16 +47,8 @@ fn main_inner(cli: Cli) -> Result<()> {
                 ty.do_action(msg, algo.save_path)?
             }
 
-            PicCmd::LessSignificantHide { .. } => {
-                let algo: algo::LessSignHider<Vec<u8>> = args.try_into()?;
-                algo.transmute_msg().hide()?;
-            }
-
-            PicCmd::LessSignificantReveal { .. } => {
-                let algo: algo::LessSignRevealer = args.try_into()?;
-                let (msg, ty) = algo.reveal()?;
-                ty.do_action(msg, algo.save_path)?
-            }
+            PicCmd::LessSignificantHide { .. } => args.less_sign_hide()?,
+            PicCmd::LessSignificantReveal { .. } => args.less_sign_reveal()?,
         },
         CliCmd::TxtCmd(args) => match &args.cmd {
             cli::TxtCmd::RepeatHide { modified, msg, .. } => {

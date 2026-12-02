@@ -30,6 +30,9 @@ impl<H: Hider + MethodParams> HideSession<H> {
         ty: MsgType,
         len: u64,
     ) -> Result<Self> {
+        if !method.same_slot_unit(&header_method) {
+            return Err(Error::SlotUnitMismatch)
+        }
         let data = HeaderData { len, ty, params: method.to_params() };
         let mut bytes = vec![0; header.size_bytes()];
         header.encode(&data, &mut bytes);
@@ -133,6 +136,9 @@ impl<Hd: Header, R: Revealer + MethodParams> RevealSession<Hd, R> {
                 let len_bits = len_bits(header.len)?;
                 dst.set_limit(len_bits);
                 let method = R::from_params(&header.params)?;
+                if !method.same_slot_unit(&self.header_method) {
+                    return Err(Error::SlotUnitMismatch)
+                }
                 let start = dst.bits_put();
                 self.data
                     .insert(DataSegment { method, ty: header.ty, len_bits, start })
