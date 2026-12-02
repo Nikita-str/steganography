@@ -65,7 +65,7 @@ impl<R: std::io::Read> CsvReader<R> {
 
     pub fn new(end: Cow<'static, str>, sep: char) -> Self {
         Self {
-            header: CsvHeaderReader { len: 0 },
+            header: CsvHeaderReader::new(),
             line: CsvLineReader::new(),
             sep: CsvSepInfo { end, sep },
         }
@@ -73,7 +73,7 @@ impl<R: std::io::Read> CsvReader<R> {
 
     pub fn add_column(&mut self, ty: S3TypeReader<R>) {
         self.line.add_column(ty);
-        self.header.len += 1;
+        self.header.add_column();
     }
 
     pub fn read_all<W>(

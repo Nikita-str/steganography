@@ -17,21 +17,17 @@ pub struct TxtVariationReader {
     unkn_value: Option<u32>,
 }
 impl TxtVariationReader {
-    pub fn new(
-        mut var: TxtVariation,
-        valid_char: IsValidChar,
-        default: Option<u32>,
-    ) -> Self {
-        var.inner.transmute_small_into_big();
-        let map = var.inner.take_big().into_iter().map(|(k, v)| (v, k)).collect();
-
+    pub fn new(var: TxtVariation, valid_char: IsValidChar, default: Option<u32>) -> Self {
+        let s3 = var.s3();
         if let Some(x) = default {
-            assert!(x < var.s3, "must be: {x} < {}", var.s3);
+            assert!(x < s3, "must be: {x} < {s3}");
         }
+
+        let map = var.into_word_map().into_iter().map(|(k, v)| (v, k)).collect();
 
         Self {
             inner: Box::new(InnerReader { map, valid_chars: valid_char }),
-            s3: var.s3,
+            s3,
             unkn_value: default,
         }
     }

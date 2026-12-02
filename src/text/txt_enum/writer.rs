@@ -10,7 +10,7 @@ pub struct TxtVariationWriter {
 
 impl TxtVariationWriter {
     pub fn new(inner: TxtVariation) -> Self {
-        let s3 = inner.s3;
+        let s3 = inner.s3();
         let real_s3 = inner.variation_amount();
 
         Self { inner, ratio: real_s3.div_ceil(s3) }
@@ -26,7 +26,7 @@ impl S3WriterInfo for TxtVariationWriter {
     }
 
     fn s3_once(&self) -> u64 {
-        self.inner.s3 as u64
+        self.inner.s3() as u64
     }
 }
 
@@ -40,17 +40,17 @@ impl<W: WriteExt, Rng: RngMinimal> S3WriterRand<W, Rng> for TxtVariationWriter {
 
         if self.ratio != 1 {
             let k = rng.r64_range_excl(0..self.ratio as u64);
-            let mut x2 = x + self.inner.s3 as u64 * k;
+            let mut x2 = x + self.inner.s3() as u64 * k;
 
             if x2 >= self.inner.variation_amount() as u64 {
-                x2 -= self.inner.s3 as u64;
+                x2 -= self.inner.s3() as u64;
             }
             debug_assert!(x2 < self.inner.variation_amount() as u64);
 
             x = x2
         }
 
-        let Some(key) = self.inner.inner.find_str(x as u32) else {
+        let Some(key) = self.inner.find_str(x as u32) else {
             return Err(std::io::Error::other(format!("No key for {x} value?!")))
         };
 

@@ -7,7 +7,7 @@ use crate::prelude::*;
 use crate::reader::ConstBufReader;
 use crate::writer::{HiderWriter, IterByteWriter};
 
-use super::common::{PathsPair, hider_loop};
+use super::common::hider_loop;
 
 pub struct LessSignHider<ByteIter> {
     pub msg: ByteIter,
@@ -67,26 +67,35 @@ impl<ByteIter: ExactSizeIterator<Item = u8>> LessSignHider<ByteIter> {
     }
 
     pub fn hide(self) -> Result<()> {
-        let paths = paths_pair!(self);
         let mut header_writer = self.header_writer()?;
         let mut msg_writer = LessSignHiderWriter::new(self.msg, self.bits);
 
         if !self.gray {
-            hider_loop(&mut msg_writer, paths, |msg_writer, img| {
-                let mut chan_iter = img.pixels_mut().flat_map(|x| &mut x.0);
-                header_writer.write_while_can(&mut chan_iter);
-                msg_writer.write_while_can(&mut chan_iter);
-                msg_writer.imitate(&mut chan_iter);
-                Ok(())
-            })
+            hider_loop(
+                &mut msg_writer,
+                &self.initial_img,
+                &self.modified_img,
+                |msg_writer, img| {
+                    let mut chan_iter = img.pixels_mut().flat_map(|x| &mut x.0);
+                    header_writer.write_while_can(&mut chan_iter);
+                    msg_writer.write_while_can(&mut chan_iter);
+                    msg_writer.imitate(&mut chan_iter);
+                    Ok(())
+                },
+            )
         } else {
-            hider_loop(&mut msg_writer, paths, |msg_writer, img| {
-                let mut pixel_iter = img.pixels_mut();
-                header_writer.write_while_can_gray(&mut pixel_iter);
-                msg_writer.write_while_can_gray(&mut pixel_iter);
-                msg_writer.imitate_gray(&mut pixel_iter);
-                Ok(())
-            })
+            hider_loop(
+                &mut msg_writer,
+                &self.initial_img,
+                &self.modified_img,
+                |msg_writer, img| {
+                    let mut pixel_iter = img.pixels_mut();
+                    header_writer.write_while_can_gray(&mut pixel_iter);
+                    msg_writer.write_while_can_gray(&mut pixel_iter);
+                    msg_writer.imitate_gray(&mut pixel_iter);
+                    Ok(())
+                },
+            )
         }
     }
 }

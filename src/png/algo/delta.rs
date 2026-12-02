@@ -3,7 +3,7 @@ use crate::png::reader::*;
 use crate::png::writer::*;
 use crate::prelude::*;
 
-use super::common::{PathsPair, hider_loop};
+use super::common::hider_loop;
 
 pub struct DeltaHider {
     pub msg: Vec<u8>,
@@ -19,18 +19,22 @@ pub struct DeltaHider {
 
 impl DeltaHider {
     pub fn hide(self) -> Result<()> {
-        let paths = paths_pair!(self);
         let msg_len = self.msg.len();
         let msg_iter = self.msg.into_iter();
         let mut msg_writer =
             DeltaByteMsgWriter::new(msg_len, msg_iter, self.bits, self.ty)?;
 
         // TODO: it can be paralleled (by images & by chunks of pixels in an image)
-        hider_loop(&mut msg_writer, paths, |msg_writer, img| {
-            let chan_iter = img.pixels_mut().flat_map(|x| &mut x.0);
-            msg_writer.write(chan_iter);
-            Ok(())
-        })
+        hider_loop(
+            &mut msg_writer,
+            &self.initial_img,
+            &self.modified_img,
+            |msg_writer, img| {
+                let chan_iter = img.pixels_mut().flat_map(|x| &mut x.0);
+                msg_writer.write(chan_iter);
+                Ok(())
+            },
+        )
     }
 }
 

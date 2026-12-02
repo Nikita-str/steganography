@@ -27,11 +27,11 @@ impl S3BitBufReader {
             };
         }
 
-        let buf = S3BitBuf {
-            lower_bits: u64::from_le_bytes(part![byte_buf, [0 1 2 3 4 5 6 7]]),
-            upper_bits: u64::from_le_bytes(part![byte_buf, [8 9 10 11 12 13 14 15]]),
-            bit_rest: bytes_readed as u8 * 8,
-        };
+        let buf = S3BitBuf::new(
+            u64::from_le_bytes(part![byte_buf, [0 1 2 3 4 5 6 7]]),
+            u64::from_le_bytes(part![byte_buf, [8 9 10 11 12 13 14 15]]),
+            bytes_readed as u8 * 8,
+        );
 
         Ok(Self { buf, reader_eof: bytes_readed < BUF_SZ })
     }
@@ -44,7 +44,7 @@ impl S3BitBufReader {
         if self.reader_eof {
             return Ok(())
         }
-        if self.buf.bit_rest >= S3BitBuf::HALF_SIZE {
+        if self.buf.has_u64() {
             return Ok(())
         }
 
@@ -85,16 +85,44 @@ impl S3BitBufReader {
 
 #[derive(Debug)]
 pub struct S3BitBuf {
-    pub(super) lower_bits: u64,
-    pub(super) upper_bits: u64,
-    pub(super) bit_rest: u8,
+    lower_bits: u64,
+    upper_bits: u64,
+    bit_rest: u8,
 }
 
 impl S3BitBuf {
-    pub(super) const HALF_SIZE: u8 = 64;
-    pub(super) const FULL_SIZE: u8 = Self::HALF_SIZE * 2;
+    const HALF_SIZE: u8 = 64;
+    const FULL_SIZE: u8 = Self::HALF_SIZE * 2;
 
     const MASK: u64 = !0;
+
+    pub fn new(lower_bits: u64, upper_bits: u64, bit_rest: u8) -> Self {
+        debug_assert!(bit_rest <= Self::FULL_SIZE);
+        Self { lower_bits, upper_bits, bit_rest }
+    }
+
+    pub fn new_empty() -> Self {
+        Self::new(0, 0, 0)
+    }
+
+    pub fn new_full(lower_bits: u64, upper_bits: u64) -> Self {
+        Self::new(lower_bits, upper_bits, Self::FULL_SIZE)
+    }
+
+    #[inline(always)]
+    pub fn bit_rest(&self) -> u8 {
+        self.bit_rest
+    }
+
+    #[inline(always)]
+    pub fn has_u64(&self) -> bool {
+        self.bit_rest >= Self::HALF_SIZE
+    }
+
+    #[inline]
+    pub fn fill_u64(&mut self, bits: u64) {
+        self.fill(bits, Self::HALF_SIZE);
+    }
 
     #[inline]
     pub fn fill_trimed(&mut self, bits: u64, n: u8) {

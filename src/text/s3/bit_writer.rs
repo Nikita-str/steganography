@@ -11,7 +11,7 @@ pub struct S3BitWriter {
 impl S3BitWriter {
     pub fn new() -> Self {
         Self {
-            buf: S3BitBuf { lower_bits: 0, upper_bits: 0, bit_rest: 0 },
+            buf: S3BitBuf::new_empty(),
             bits_read: 0,
             max_read_value: 0,
             chunk_sz: 0,
@@ -84,7 +84,7 @@ impl S3BitWriter {
 
     #[inline(always)]
     pub fn has_chunk(&self) -> bool {
-        !self.is_eof && self.buf.bit_rest >= 64
+        !self.is_eof && self.buf.has_u64()
     }
 
     #[inline(always)]
@@ -97,7 +97,7 @@ impl S3BitWriter {
     /// # Returns
     /// `(rest_bits, amount_of_bits)`
     pub fn take_on_eof(&mut self) -> (u64, u8) {
-        let rest = self.buf.bit_rest;
+        let rest = self.buf.bit_rest();
         let is_eof = self.is_eof;
         self.is_eof = true;
 

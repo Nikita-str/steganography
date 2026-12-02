@@ -42,9 +42,17 @@ impl CsvHeaderWriter {
 }
 
 pub struct CsvHeaderReader {
-    pub(super) len: usize,
+    len: usize,
 }
 impl CsvHeaderReader {
+    pub fn new() -> Self {
+        Self { len: 0 }
+    }
+
+    pub fn add_column(&mut self) {
+        self.len += 1;
+    }
+
     pub fn read_header<R: PeakableReadExt + ?Sized>(
         &self,
         r: &mut R,

@@ -45,22 +45,16 @@ pub struct RngBuf {
 }
 impl RngBuf {
     pub fn new<R: RngMinimal>(rng: &mut R) -> Self {
-        let buf = S3BitBuf {
-            lower_bits: rng.r64(),
-            upper_bits: rng.r64(),
-            bit_rest: S3BitBuf::FULL_SIZE,
-        };
-        Self { buf }
+        Self { buf: S3BitBuf::new_full(rng.r64(), rng.r64()) }
     }
 
     #[inline]
     pub fn fill<R: RngMinimal + ?Sized>(&mut self, rng: &mut R) {
-        if self.buf.bit_rest >= S3BitBuf::HALF_SIZE {
+        if self.buf.has_u64() {
             return
         }
 
-        let r_bits = rng.r64();
-        self.buf.fill(r_bits, S3BitBuf::HALF_SIZE);
+        self.buf.fill_u64(rng.r64());
     }
 
     #[inline]

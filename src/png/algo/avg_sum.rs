@@ -3,7 +3,7 @@ use crate::png::writer::*;
 use crate::prelude::*;
 use crate::reader::ConstBytesReader;
 
-use super::common::{PathsPair, hider_loop};
+use super::common::hider_loop;
 
 pub struct AvgSumHider {
     pub msg: Vec<u8>,
@@ -41,48 +41,53 @@ impl AvgSumHider {
     }
 
     pub fn hide(self) -> Result<()> {
-        let paths = paths_pair!(self);
         let mut header_writer = self.header_writer()?;
         let mut msg_writer =
             AvgSumHideBlockWriter::new(self.msg, self.bits_per_chunk, self.chunk_size);
 
-        hider_loop(&mut msg_writer, paths, |msg_writer, img| {
-            let mut chan_iter = img.pixels_mut().flat_map(|x| &mut x.0);
+        hider_loop(
+            &mut msg_writer,
+            &self.initial_img,
+            &self.modified_img,
+            |msg_writer, img| {
+                let mut chan_iter = img.pixels_mut().flat_map(|x| &mut x.0);
 
-            let mut chunk_buf_top: Vec<&mut u8> = Vec::with_capacity(MAX_WIN_SZ as usize);
-            let mut chunk_buf_bottom: Vec<&mut u8> =
-                Vec::with_capacity(MAX_WIN_SZ as usize);
+                let mut chunk_buf_top: Vec<&mut u8> =
+                    Vec::with_capacity(MAX_WIN_SZ as usize);
+                let mut chunk_buf_bottom: Vec<&mut u8> =
+                    Vec::with_capacity(MAX_WIN_SZ as usize);
 
-            let chunks = &mut TopBottomChunks {
-                chunk_top: &mut chunk_buf_top,
-                chunk_bottom: &mut chunk_buf_bottom,
-            };
+                let chunks = &mut TopBottomChunks {
+                    chunk_top: &mut chunk_buf_top,
+                    chunk_bottom: &mut chunk_buf_bottom,
+                };
 
-            if !header_writer.is_done() {
-                loop {
-                    let flags = header_writer.write_bits(chunks, &mut chan_iter);
-                    if flags.continue_init {
-                        return Ok(())
-                    }
-                    if flags.is_done {
-                        break
-                    }
-                }
-            }
-
-            if !msg_writer.is_done() {
-                loop {
-                    let flags = msg_writer.write_bits(chunks, &mut chan_iter);
-                    if flags.continue_init {
-                        return Ok(())
-                    }
-                    if flags.is_done {
-                        break
+                if !header_writer.is_done() {
+                    loop {
+                        let flags = header_writer.write_bits(chunks, &mut chan_iter);
+                        if flags.continue_init {
+                            return Ok(())
+                        }
+                        if flags.is_done {
+                            break
+                        }
                     }
                 }
-            }
-            Ok(())
-        })
+
+                if !msg_writer.is_done() {
+                    loop {
+                        let flags = msg_writer.write_bits(chunks, &mut chan_iter);
+                        if flags.continue_init {
+                            return Ok(())
+                        }
+                        if flags.is_done {
+                            break
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )
     }
 }
 

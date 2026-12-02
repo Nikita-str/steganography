@@ -4,30 +4,30 @@ use std::collections::HashMap;
 use super::{IsValidChar, TxtVariationReader, TxtVariationWriter};
 
 #[derive(Clone)]
-pub(super) enum TxtEnum {
+enum TxtEnum {
     Small(Vec<Cow<'static, str>>),
     Big(HashMap<u32, Cow<'static, str>>),
 }
 impl TxtEnum {
-    pub fn is_small(&self) -> bool {
+    fn is_small(&self) -> bool {
         matches!(self, Self::Small(_))
     }
 
-    pub fn take_small(self) -> Vec<Cow<'static, str>> {
+    fn take_small(self) -> Vec<Cow<'static, str>> {
         match self {
             TxtEnum::Small(small) => small,
             TxtEnum::Big(_) => panic!("Self is not `::Small`"),
         }
     }
 
-    pub fn take_big(self) -> HashMap<u32, Cow<'static, str>> {
+    fn take_big(self) -> HashMap<u32, Cow<'static, str>> {
         match self {
             TxtEnum::Big(big) => big,
             TxtEnum::Small(_) => panic!("Self is not `::Big`"),
         }
     }
 
-    pub fn transmute_small_into_big(&mut self) {
+    fn transmute_small_into_big(&mut self) {
         if !self.is_small() {
             return
         }
@@ -48,7 +48,7 @@ impl TxtEnum {
         *self = TxtEnum::Big(big);
     }
 
-    pub fn find_str(&self, val: u32) -> Option<&str> {
+    fn find_str(&self, val: u32) -> Option<&str> {
         let x = match self {
             TxtEnum::Small(small) => small.get(val as usize),
             TxtEnum::Big(big) => big.get(&val),
@@ -59,8 +59,8 @@ impl TxtEnum {
 
 #[derive(Clone)]
 pub struct TxtVariation {
-    pub(super) inner: TxtEnum,
-    pub(super) s3: u32,
+    inner: TxtEnum,
+    s3: u32,
 }
 
 impl TxtVariation {
@@ -73,6 +73,19 @@ impl TxtVariation {
                 TxtEnum::Big(HashMap::with_capacity(capacity))
             },
         }
+    }
+
+    pub(super) fn s3(&self) -> u32 {
+        self.s3
+    }
+
+    pub(super) fn find_str(&self, val: u32) -> Option<&str> {
+        self.inner.find_str(val)
+    }
+
+    pub(super) fn into_word_map(mut self) -> HashMap<u32, Cow<'static, str>> {
+        self.inner.transmute_small_into_big();
+        self.inner.take_big()
     }
 
     pub fn variation_amount(&self) -> u32 {
