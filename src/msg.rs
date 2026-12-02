@@ -61,7 +61,7 @@ impl From<OsString> for Msg {
 }
 
 #[repr(u8)]
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub enum MsgType {
     Txt = 1,

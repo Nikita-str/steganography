@@ -5,6 +5,7 @@ mod error;
 mod msg;
 pub mod payload;
 pub mod reader;
+pub mod stego;
 pub mod writer;
 
 pub use error::{Error, Result};

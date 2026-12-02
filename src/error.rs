@@ -63,6 +63,16 @@ pub enum Error {
         "Revealed bits do not form whole bytes (wrong bit frequency or corrupted text)"
     )]
     IncompleteByte,
+    #[error(
+        "Not enough capacity of the carriers in total (need to hide {bits_left} bits more)"
+    )]
+    CapacityExceeded { bits_left: u64 },
+    #[error("The header does not fit into the first carrier")]
+    HeaderDoesNotFit,
+    #[error("Invalid header: {0}")]
+    InvalidHeader(&'static str),
+    #[error("The payload length differs from the length in the header")]
+    PayloadLenMismatch,
     #[error("{0}")]
     Other(String),
 }
