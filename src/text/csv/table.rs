@@ -88,7 +88,7 @@ impl<R: std::io::Read> CsvReader<R> {
         loop {
             self.line.read_line(s3full, &self.sep, false)?;
 
-            // we need writer atleast one line to make non-empty CSV, so break only after first iter
+            // a non-empty CSV has at least one line, so break only after the first read
             if s3full.is_eof_stream() {
                 break
             }

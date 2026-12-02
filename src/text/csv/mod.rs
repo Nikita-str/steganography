@@ -15,7 +15,7 @@ mod table;
 mod tests;
 
 pub use header::{CsvHeaderReader, CsvHeaderWriter};
-pub use line::{CsvLineReader, CsvLineWriter};
+pub use line::{CsvLine, CsvLineReader, CsvLineWriter};
 pub use table::{CsvReader, CsvWriter};
 
 pub struct CsvSepInfo {
