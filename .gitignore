@@ -3,3 +3,4 @@ file.bin
 output.txt
 
 /tests/txt/gen_*
+/tests/out/
