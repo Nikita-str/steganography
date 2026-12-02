@@ -1,0 +1,71 @@
+use std::io::{Result, Write};
+use std::ops::ControlFlow;
+
+use super::low_mask;
+
+/// Reveal side: payload bits → bytes, collected in a `u64` word.
+pub struct PayloadDst<'a> {
+    w: &'a mut dyn Write,
+    word: u64,
+    word_n: u8,
+    bytes_written: u64,
+    /// Bits left until the limit; `u64::MAX` = no limit.
+    left: u64,
+}
+
+impl<'a> PayloadDst<'a> {
+    pub fn new(w: &'a mut dyn Write) -> Self {
+        Self { w, word: 0, word_n: 0, bytes_written: 0, left: u64::MAX }
+    }
+
+    /// Stop after `bits` more bits: `put` returns `Break` on reaching it.
+    pub fn set_limit(&mut self, bits: u64) {
+        self.left = bits;
+    }
+
+    pub fn bits_put(&self) -> u64 {
+        self.bytes_written * 8 + self.word_n as u64
+    }
+
+    /// Puts `n <= 64` bits (the bits above `n` must be zero); the bits past the limit are dropped.
+    #[inline]
+    pub fn put(&mut self, bits: u64, n: u8) -> Result<ControlFlow<()>> {
+        debug_assert!(n <= 64 && bits & !low_mask(n) == 0);
+        if (n as u64) < self.left {
+            self.left -= n as u64;
+            self.push(bits, n)?;
+            return Ok(ControlFlow::Continue(()))
+        }
+        let n = self.left as u8;
+        self.left = 0;
+        self.push(bits & low_mask(n), n)?;
+        Ok(ControlFlow::Break(()))
+    }
+
+    /// Writes the whole bytes and flushes.
+    /// # Return
+    /// The tail that does not form a byte: `(bits, n < 8)`.
+    pub fn finish(self) -> Result<(u64, u8)> {
+        let bytes = (self.word_n / 8) as usize;
+        self.w.write_all(&self.word.to_le_bytes()[..bytes])?;
+        self.w.flush()?;
+        let tail_n = self.word_n % 8;
+        Ok((self.word.unbounded_shr(bytes as u32 * 8), tail_n))
+    }
+
+    #[inline(always)]
+    fn push(&mut self, bits: u64, n: u8) -> Result<()> {
+        let free = 64 - self.word_n;
+        if n < free {
+            self.word |= bits << self.word_n;
+            self.word_n += n;
+            return Ok(())
+        }
+        self.word |= bits.unbounded_shl(self.word_n as u32);
+        self.w.write_all(&self.word.to_le_bytes())?;
+        self.bytes_written += 8;
+        self.word = bits.unbounded_shr(free as u32);
+        self.word_n = n - free;
+        Ok(())
+    }
+}

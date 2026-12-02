@@ -3,6 +3,7 @@ pub mod text;
 
 mod error;
 mod msg;
+pub mod payload;
 pub mod reader;
 pub mod writer;
 

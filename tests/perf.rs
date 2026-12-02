@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use image::{Rgb, RgbImage};
 use rand::RngCore;
 use steganography::MsgType;
+use steganography::payload::{Filler, PayloadDst, PayloadSrc, RngFiller, ZeroFiller};
 use steganography::png::ImgPaths;
 use steganography::png::algo::{
     AvgSumHider, AvgSumRevealer, DeltaHider, DeltaRevealer, LessSignHider,
@@ -101,7 +102,8 @@ impl Report {
     }
 }
 
-/// `IterByteWriter` (hide side) and `ConstBufReader` (reveal side) over a plain channel buffer.
+/// Hide side: old `IterByteWriter` vs `PayloadSrc`; reveal side: old `ConstBufReader` vs
+/// `PayloadDst`; over a plain channel buffer. Plus `RngFiller`.
 #[test]
 #[ignore]
 fn perf_bits() {
@@ -109,12 +111,40 @@ fn perf_bits() {
     let mut report = Report::new("bits");
     let msg = rand_bytes(4 << 20);
 
-    // bits = 8 is not covered: `SingleByteWriter` / `ConstBufReader` mask overflows
-    for bits in [1u8, 2, 4] {
+    for bits in [1u8, 2, 4, 8] {
         let mut chans = rand_bytes(msg.len() * 8 / bits as usize);
-        let keep = !((1u8 << bits) - 1);
-        let low = !keep;
+        let low = u8::MAX >> (8 - bits);
+        let keep = !low;
 
+        report.measure(&format!("payload_src bits={bits}"), msg.len(), 3, || {
+            let mut r = &msg[..];
+            let mut filler = ZeroFiller;
+            let mut src = PayloadSrc::new(&mut r, &mut filler);
+            for ch in chans.iter_mut() {
+                let (v, real) = src.take(bits).unwrap();
+                if real == 0 {
+                    break
+                }
+                *ch = (*ch & keep) | v as u8;
+            }
+        });
+
+        let got =
+            report.measure(&format!("payload_dst bits={bits}"), msg.len(), 3, || {
+                let mut out = Vec::with_capacity(msg.len());
+                let mut dst = PayloadDst::new(&mut out);
+                for &ch in &chans {
+                    let _ = dst.put((ch & low) as u64, bits).unwrap();
+                }
+                dst.finish().unwrap();
+                out
+            });
+        assert!(got == msg, "payload bits={bits}: roundtrip mismatch");
+
+        // bits = 8 is not covered: `SingleByteWriter` / `ConstBufReader` mask overflows
+        if bits == 8 {
+            continue
+        }
         report.measure(&format!("iter_byte_writer bits={bits}"), msg.len(), 3, || {
             let mut w = IterByteWriter::new(msg.iter().copied(), bits);
             for ch in chans.iter_mut() {
@@ -139,6 +169,14 @@ fn perf_bits() {
             },
         );
         assert!(got == msg, "bits={bits}: roundtrip mismatch");
+    }
+
+    let mut filler = RngFiller::new(rand::rng());
+    for n in [1u8, 7, 64] {
+        let calls = (msg.len() * 8).div_ceil(n as usize);
+        report.measure(&format!("rng_filler n={n}"), msg.len(), 3, || {
+            (0..calls).fold(0u64, |acc, _| acc ^ filler.bits(n))
+        });
     }
     report.save();
 }
