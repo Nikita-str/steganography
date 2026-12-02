@@ -48,13 +48,20 @@ const INIT: &str = "\
 своего замысловатого сырого нутра...\
 ";
 
-fn hide(rc: &RepeatChar, cover: &str, msg: &[u8]) -> Result<String> {
+/// Static dispatch of the stego writer; the session test covers `dyn Write`.
+type Rc = RepeatChar<RepeatConstTypo, Vec<u8>>;
+
+fn hide(rc: &Rc, cover: &str, msg: &[u8]) -> Result<String> {
     let mut out = vec![];
     rc.hide_all(cover, msg, &mut out, &mut RngFiller::new(rand::rng()))?;
     Ok(String::from_utf8(out).unwrap())
 }
 
-fn reveal(rc: &RepeatChar, cover: &str, stego: &str) -> Result<Vec<u8>> {
+fn reveal<W: ?Sized>(
+    rc: &RepeatChar<RepeatConstTypo, W>,
+    cover: &str,
+    stego: &str,
+) -> Result<Vec<u8>> {
     let mut out = vec![];
     rc.reveal_all(cover, stego, &mut out)?;
     Ok(out)
@@ -80,7 +87,7 @@ fn test_repeat_char_hide_reveal() -> Result<()> {
     ];
 
     for (init, msg, bit_freq) in init_msg_pairs {
-        let rc = RepeatChar::new(bit_freq, typo())?;
+        let rc = Rc::new(bit_freq, typo())?;
         let output = hide(&rc, &init, msg.as_bytes())?;
         assert_eq!(reveal(&rc, &init, &output)?, msg.as_bytes());
     }
@@ -98,8 +105,8 @@ fn test_repeat_char_full_capacity() -> Result<()> {
                 rng.fill_bytes(&mut msg);
                 let cover = "ab ".repeat(len * 8 * bit_freq as usize + tail);
                 let cover = &cover[..len * 8 * bit_freq as usize + tail];
-                let rc = RepeatChar::new(bit_freq, typo())?;
-                let cap = rc.capacity_bits(cover, &std::io::sink(), &Cursor::default());
+                let rc = Rc::new(bit_freq, typo())?;
+                let cap = rc.capacity_bits(cover, &Vec::new(), &Cursor::default());
                 assert_eq!(cap, Some((len * 8 + tail / bit_freq as usize) as u64));
 
                 let output = hide(&rc, cover, &msg)?;
@@ -112,7 +119,7 @@ fn test_repeat_char_full_capacity() -> Result<()> {
 
 #[test]
 fn test_repeat_char_capacity_exceeded() -> Result<()> {
-    let rc = RepeatChar::new(5, typo())?;
+    let rc = Rc::new(5, typo())?;
     let cover = " ".repeat(5 * 8 * 3 - 1);
     let err = hide(&rc, &cover, b"abc");
     assert!(matches!(err, Err(Error::CapacityExceeded { bits_left: 1 })));
@@ -122,10 +129,10 @@ fn test_repeat_char_capacity_exceeded() -> Result<()> {
 /// `hide` stops at the carrier end, writes the whole text and takes exactly the capacity.
 #[test]
 fn test_repeat_char_hide_to_carrier_end() -> Result<()> {
-    let rc = RepeatChar::new(7, typo())?;
+    let rc = Rc::new(7, typo())?;
     let cover: String = INIT.chars().take(INIT.chars().count() / 3).collect();
     let cover = cover.as_str();
-    let cap = rc.capacity_bits(cover, &std::io::sink(), &Cursor::default()).unwrap();
+    let cap = rc.capacity_bits(cover, &Vec::new(), &Cursor::default()).unwrap();
 
     let mut msg = vec![0; cap as usize / 8 + 10];
     rand::rng().fill_bytes(&mut msg);
@@ -157,10 +164,7 @@ fn msg_ones(msg: &[u8], bits: u64) -> usize {
 #[test]
 fn test_repeat_char_small_freq() {
     for bit_freq in 0..MIN_BIT_FREQ {
-        assert!(matches!(
-            RepeatChar::new(bit_freq, typo()),
-            Err(Error::TooSmallBitFreq(_))
-        ));
+        assert!(matches!(Rc::new(bit_freq, typo()), Err(Error::TooSmallBitFreq(_))));
     }
 }
 
@@ -168,14 +172,14 @@ fn test_repeat_char_small_freq() {
 fn test_repeat_char_incomplete_byte() -> Result<()> {
     // 3 chunks of `bit_freq` equal chars give 3 bits: not a whole byte
     let init = "x".repeat(15);
-    let rc = RepeatChar::new(5, typo())?;
+    let rc = Rc::new(5, typo())?;
     assert!(matches!(reveal(&rc, &init, &init), Err(Error::IncompleteByte)));
 
     // wrong `bit_freq` must not panic
     let init = " ".repeat(2000);
-    let output = hide(&RepeatChar::new(6, typo())?, &init, b"some msg")?;
+    let output = hide(&Rc::new(6, typo())?, &init, b"some msg")?;
     for bit_freq in MIN_BIT_FREQ..12 {
-        let _ = reveal(&RepeatChar::new(bit_freq, typo())?, &init, &output);
+        let _ = reveal(&Rc::new(bit_freq, typo())?, &init, &output);
     }
     Ok(())
 }
@@ -183,10 +187,10 @@ fn test_repeat_char_incomplete_byte() -> Result<()> {
 #[test]
 fn test_repeat_char_params() -> Result<()> {
     for bit_freq in [MIN_BIT_FREQ, 300, u16::MAX] {
-        let rc = RepeatChar::new(bit_freq, RepeatConstTypo::default())?;
-        assert_eq!(RepeatChar::from_params(&rc.to_params())?, rc);
+        let rc = Rc::new(bit_freq, RepeatConstTypo::default())?;
+        assert_eq!(Rc::from_params(&rc.to_params())?, rc);
     }
-    let mut params = RepeatChar::new(5, typo())?.to_params();
+    let mut params = Rc::new(5, typo())?.to_params();
     params[3] = 1;
     assert!(matches!(
         RepeatChar::<RepeatConstTypo>::from_params(&params),
@@ -195,13 +199,14 @@ fn test_repeat_char_params() -> Result<()> {
     Ok(())
 }
 
-/// `PlainHeader` + data over several texts (the header and the data share `bit_freq`).
+/// `PlainHeader` + data over several texts, stego `dyn Write`
+/// (the header and the data share `bit_freq`).
 #[test]
 fn test_repeat_char_session() -> Result<()> {
     let mut rng = rand::rng();
     for _ in 0..20 {
         let bit_freq = rng.random_range(MIN_BIT_FREQ..12);
-        let rc = RepeatChar::new(bit_freq, typo())?;
+        let rc = RepeatChar::<RepeatConstTypo>::new(bit_freq, typo())?;
         let header_chars = PlainHeader.size_bytes() * 8 * bit_freq as usize;
         let covers: Vec<String> = (0..4)
             .map(|i| {

@@ -2,7 +2,9 @@
 //! bit `1` inserts a typo after a random char of the chunk (a repeat of it, or `a` / `b` when
 //! the next char is the same), bit `0` keeps the chunk. End marker: two typos in one chunk.
 
+use std::fmt;
 use std::io::Write;
+use std::marker::PhantomData;
 use std::ops::ControlFlow;
 use std::str::Chars;
 
@@ -50,20 +52,43 @@ impl RepeatTypo for RepeatConstTypo {
     }
 }
 
-/// Hide: cover `str`, stego `dyn Write` (the hider writes the text from its cursor on).
-/// Reveal: cover `str`, stego `str`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RepeatChar<T = RepeatConstTypo> {
+/// Hide: cover `str`, stego `W` (the hider writes the text from its cursor on).
+/// Reveal: cover `str`, stego `str` (`W` is not used).
+pub struct RepeatChar<T = RepeatConstTypo, W: ?Sized = dyn Write> {
     bit_freq: u16,
     typo: T,
+    _stego: PhantomData<fn(&mut W)>,
 }
 
-impl<T> RepeatChar<T> {
+impl<T: Clone, W: ?Sized> Clone for RepeatChar<T, W> {
+    fn clone(&self) -> Self {
+        Self {
+            bit_freq: self.bit_freq,
+            typo: self.typo.clone(),
+            _stego: PhantomData,
+        }
+    }
+}
+impl<T: Copy, W: ?Sized> Copy for RepeatChar<T, W> {}
+impl<T: PartialEq, W: ?Sized> PartialEq for RepeatChar<T, W> {
+    fn eq(&self, other: &Self) -> bool {
+        self.bit_freq == other.bit_freq && self.typo == other.typo
+    }
+}
+impl<T: Eq, W: ?Sized> Eq for RepeatChar<T, W> {}
+impl<T: fmt::Debug, W: ?Sized> fmt::Debug for RepeatChar<T, W> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut f = f.debug_struct("RepeatChar");
+        f.field("bit_freq", &self.bit_freq).field("typo", &self.typo).finish()
+    }
+}
+
+impl<T, W: ?Sized> RepeatChar<T, W> {
     pub fn new(bit_freq: u16, typo: T) -> Result<Self> {
         if bit_freq < MIN_BIT_FREQ {
             return Err(Error::TooSmallBitFreq(bit_freq))
         }
-        Ok(Self { bit_freq, typo })
+        Ok(Self { bit_freq, typo, _stego: PhantomData })
     }
 
     pub fn bit_freq(&self) -> u16 {
@@ -127,13 +152,13 @@ impl<T> RepeatChar<T> {
     }
 }
 
-impl<T: RepeatTypo> RepeatChar<T> {
+impl<T: RepeatTypo, W: Write + ?Sized> RepeatChar<T, W> {
     /// No-header mode: the whole `msg`, then the end marker.
     pub fn hide_all(
         &self,
         cover: &str,
         msg: &[u8],
-        stego: &mut (dyn Write + 'static),
+        stego: &mut W,
         filler: &mut dyn Filler,
     ) -> Result<()> {
         let mut cur = Cursor::default();
@@ -150,7 +175,7 @@ impl<T: RepeatTypo> RepeatChar<T> {
     }
 
     /// Writes `chunk` with a typo after each char index in `after` (sorted, `< bit_freq - 1`).
-    fn write_typos(&self, chunk: &str, after: &[usize], w: &mut dyn Write) -> Result<()> {
+    fn write_typos(&self, chunk: &str, after: &[usize], w: &mut W) -> Result<()> {
         let mut chars = chunk.char_indices();
         let (mut done, mut skipped) = (0, 0);
         for &p in after {
@@ -167,9 +192,9 @@ impl<T: RepeatTypo> RepeatChar<T> {
     }
 }
 
-impl<T: RepeatTypo> Hider for RepeatChar<T> {
+impl<T: RepeatTypo, W: Write + ?Sized> Hider for RepeatChar<T, W> {
     type Cover = str;
-    type Stego = dyn Write;
+    type Stego = W;
 
     fn capacity_bits(&self, cover: &str, _: &Self::Stego, cur: &Cursor) -> Option<u64> {
         Some(self.capacity(cover, cur))
@@ -229,7 +254,7 @@ impl<T: RepeatTypo> Hider for RepeatChar<T> {
     }
 }
 
-impl<T> Revealer for RepeatChar<T> {
+impl<T, W: ?Sized> Revealer for RepeatChar<T, W> {
     type Cover = str;
     type Stego = str;
 
@@ -259,7 +284,7 @@ impl<T> Revealer for RepeatChar<T> {
 }
 
 /// The slot is `bit_freq` chars, so all segments of a carrier need the same `bit_freq`.
-impl<T: Default> MethodParams for RepeatChar<T> {
+impl<T: Default, W: ?Sized> MethodParams for RepeatChar<T, W> {
     fn to_params(&self) -> ParamBytes {
         let mut params = ParamBytes::default();
         params[..2].copy_from_slice(&self.bit_freq.to_le_bytes());

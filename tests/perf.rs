@@ -399,13 +399,22 @@ fn perf_repeat_char() {
         msg.len() / 1024
     ));
 
-    let method = RepeatChar::new(BIT_FREQ, RepeatConstTypo::new('.', ' ')).unwrap();
+    let typo = RepeatConstTypo::new('.', ' ');
+    let method = RepeatChar::<_, Vec<u8>>::new(BIT_FREQ, typo).unwrap();
+    let method_dyn = RepeatChar::<_, dyn std::io::Write>::new(BIT_FREQ, typo).unwrap();
     let mut filler = RngFiller::new(rand::rng());
+    let out_cap = init.len() + msg.len() * 8;
     let modified = report.measure("repeat_char hide", msg.len(), 3, || {
-        let mut out = Vec::with_capacity(init.len() + msg.len() * 8);
+        let mut out = Vec::with_capacity(out_cap);
         method.hide_all(&init, &msg, &mut out, &mut filler).unwrap();
-        String::from_utf8(out).unwrap()
+        out
     });
+    report.measure("repeat_char hide (dyn Write)", msg.len(), 3, || {
+        let mut out = Vec::with_capacity(out_cap);
+        method_dyn.hide_all(&init, &msg, &mut out, &mut filler).unwrap();
+        out
+    });
+    let modified = String::from_utf8(modified).unwrap();
     let got = report.measure("repeat_char reveal", msg.len(), 3, || {
         let mut out = Vec::with_capacity(msg.len());
         method.reveal_all(&init, &modified, &mut out).unwrap();
