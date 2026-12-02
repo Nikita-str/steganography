@@ -124,6 +124,15 @@ fn test_payload_take_or_fill() {
     assert_eq!(src.fill_bits(3), 0b111);
 }
 
+#[test]
+fn test_filler_default_fill() {
+    for len in [0, 1, 7, 8, 9, 23] {
+        let mut buf = vec![0; len];
+        OnesFiller.fill(&mut buf);
+        assert!(buf.iter().all(|b| *b == u8::MAX), "len {len}");
+    }
+}
+
 /// One `PayloadSrc` through several "parts" with odd bit boundaries.
 #[test]
 fn test_payload_src_parts() {

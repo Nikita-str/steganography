@@ -2,7 +2,7 @@ use std::ops::ControlFlow;
 
 use image::RgbImage;
 
-use crate::payload::{PayloadDst, PayloadSrc};
+use crate::payload::{PayloadDst, PayloadSrc, RandPool};
 use crate::prelude::*;
 use crate::stego::{Cursor, HideReport, Hider, MethodParams, ParamBytes, Revealer};
 
@@ -55,15 +55,11 @@ impl Hider for Delta {
         src: &mut PayloadSrc,
     ) -> Result<HideReport> {
         let start = src.bits_taken();
-        let (mut dirs, mut dirs_left) = (0u64, 0u8);
+        let mut rnd = RandPool::default();
         for chan in stego.get_mut(cur.slot as usize..).unwrap_or_default() {
             let Some(d) = src.take_slot(self.bits)? else { break };
             cur.slot += 1;
-            if dirs_left == 0 {
-                (dirs, dirs_left) = (src.fill_bits(64), 64);
-            }
-            *chan = Self::shift(*chan, d as u8, dirs & 1 != 0);
-            (dirs, dirs_left) = (dirs >> 1, dirs_left - 1);
+            *chan = Self::shift(*chan, d as u8, rnd.bits(1, src) != 0);
         }
         Ok(HideReport { bits: src.bits_taken() - start })
     }

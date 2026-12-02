@@ -6,6 +6,19 @@ use super::low_mask;
 pub trait Filler {
     /// `n <= 64`; the bits above `n` are zero.
     fn bits(&mut self, n: u8) -> u64;
+
+    /// One call for a known amount of filler bits; override if the source fills faster.
+    fn fill(&mut self, buf: &mut [u8]) {
+        let mut words = buf.chunks_exact_mut(8);
+        for word in &mut words {
+            word.copy_from_slice(&self.bits(64).to_le_bytes());
+        }
+        let rest = words.into_remainder();
+        if !rest.is_empty() {
+            let word = self.bits(rest.len() as u8 * 8).to_le_bytes();
+            rest.copy_from_slice(&word[..rest.len()]);
+        }
+    }
 }
 
 pub struct ZeroFiller;
@@ -13,6 +26,10 @@ impl Filler for ZeroFiller {
     #[inline(always)]
     fn bits(&mut self, _n: u8) -> u64 {
         0
+    }
+
+    fn fill(&mut self, buf: &mut [u8]) {
+        buf.fill(0);
     }
 }
 
@@ -44,5 +61,9 @@ impl<R: RngCore> Filler for RngFiller<R> {
         self.word = next.unbounded_shr(need as u32);
         self.rest = 64 - need;
         ret
+    }
+
+    fn fill(&mut self, buf: &mut [u8]) {
+        self.rng.fill_bytes(buf);
     }
 }

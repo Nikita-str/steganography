@@ -17,7 +17,9 @@ use steganography::png::algo::{
     AvgSum, Delta, LessSign, hide_imgs, reveal_imgs, reveal_imgs_with_covers,
 };
 use steganography::reader::ConstBufReader;
-use steganography::stego::{Hider, MethodParams};
+use steganography::stego::{
+    HideSession, Hider, MethodParams, PlainHeader, RevealSession, Revealer,
+};
 use steganography::text::csv::{CsvReader, CsvWriter};
 use steganography::text::price::{FracVariation, PricePostfixInfo};
 use steganography::text::s3::{S3Full, S3FullReader};
@@ -271,6 +273,89 @@ fn perf_png() {
     }
 
     let _ = std::fs::remove_dir_all(&dir);
+    report.save();
+}
+
+fn mem_hide<H>(header: H, method: H, msg: &[u8], img: &mut RgbImage)
+where
+    H: Hider<Cover = (), Stego = RgbImage> + MethodParams,
+{
+    let len = msg.len() as u64;
+    let mut s =
+        HideSession::new(&PlainHeader, header, method, MsgType::Txt, len).unwrap();
+    let mut r = msg;
+    let mut filler = RngFiller::new(rand::rng());
+    let mut src = PayloadSrc::new(&mut r, &mut filler);
+    assert!(s.next(&mut src, &(), img).unwrap().is_break());
+    s.finish(&mut src).unwrap();
+}
+
+fn mem_reveal<R>(header: R, cover: &R::Cover, img: &RgbImage) -> Vec<u8>
+where
+    R: Revealer<Stego = RgbImage> + MethodParams,
+    R::Cover: Sized,
+{
+    let mut got = vec![];
+    let mut dst = PayloadDst::new(&mut got);
+    let mut s = RevealSession::new(PlainHeader, header);
+    assert!(s.next(&mut dst, cover, img).unwrap().is_break());
+    assert_eq!(s.finish(dst).unwrap(), MsgType::Txt);
+    got
+}
+
+/// Hide (with a cover clone) and reveal of one in-memory image.
+fn mem_case<M>(
+    report: &mut Report,
+    name: &str,
+    (header, method): (M, M),
+    msg: &[u8],
+    cover: &RgbImage,
+    reveal_cover: &<M as Revealer>::Cover,
+) where
+    M: Hider<Cover = (), Stego = RgbImage>
+        + Revealer<Stego = RgbImage>
+        + MethodParams
+        + Copy,
+    <M as Revealer>::Cover: Sized,
+{
+    const REPS: usize = 20;
+    let stego = report.measure(&format!("{name} hide"), msg.len(), REPS, || {
+        let mut img = cover.clone();
+        mem_hide(header, method, msg, &mut img);
+        img
+    });
+    let got = report.measure(&format!("{name} reveal"), msg.len(), REPS, || {
+        mem_reveal(header, reveal_cover, &stego)
+    });
+    assert!(got == msg, "{name}: roundtrip mismatch");
+}
+
+/// Png methods without file io: the method cost alone (hide includes a cover clone).
+#[test]
+#[ignore]
+fn perf_png_mem() {
+    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut report = Report::new("png_mem");
+    const SIDE: u32 = 1024;
+
+    let cover = noisy_img(SIDE, SIDE);
+    let msg = rand_bytes(128 << 10);
+    let raw = (SIDE * SIDE * 3) as usize;
+    report.note(&format!("image {SIDE}x{SIDE}, msg {} KiB", msg.len() / 1024));
+    report.measure("cover clone", raw, 20, || cover.clone());
+
+    let r = &mut report;
+    let delta = (Delta::header(), Delta::new(2).unwrap());
+    mem_case(r, "delta bits=2", delta, &msg, &cover, &cover);
+    let avg_sum = (AvgSum::header(), AvgSum::new(2, 4).unwrap());
+    mem_case(r, "avg_sum bits=2 chunk=4", avg_sum, &msg, &cover, &());
+    let avg_sum = (AvgSum::header(), AvgSum::new(4, 8).unwrap());
+    mem_case(r, "avg_sum bits=4 chunk=8", avg_sum, &msg, &cover, &());
+    for gray in [false, true] {
+        let name = format!("less_sign bits=2{}", if gray { " gray" } else { "" });
+        let less_sign = (LessSign::header(gray), LessSign::new(2, gray).unwrap());
+        mem_case(r, &name, less_sign, &msg, &cover, &());
+    }
     report.save();
 }
 

@@ -70,6 +70,12 @@ impl<'a> PayloadSrc<'a> {
         self.filler.bits(n)
     }
 
+    /// Filler bytes for a known amount of randomness: one `dyn` call.
+    #[inline]
+    pub fn fill(&mut self, buf: &mut [u8]) {
+        self.filler.fill(buf)
+    }
+
     pub fn filler(&mut self) -> &mut dyn Filler {
         self.filler
     }
@@ -124,5 +130,51 @@ impl<'a> PayloadSrc<'a> {
         }
         self.bytes_read += n as u64;
         Ok((u64::from_le_bytes(word), n as u8 * 8))
+    }
+}
+
+/// Random bits from the filler of a `PayloadSrc`: one `dyn` call per `RandPool::BYTES`.
+pub struct RandPool {
+    buf: [u8; Self::BYTES],
+    pos: usize,
+    word: u64,
+    left: u8,
+}
+
+impl Default for RandPool {
+    fn default() -> Self {
+        Self { buf: [0; Self::BYTES], pos: Self::BYTES, word: 0, left: 0 }
+    }
+}
+
+impl RandPool {
+    const BYTES: usize = 64;
+
+    /// `n <= 64` bits; the rest of a word shorter than `n` is dropped.
+    #[inline]
+    pub fn bits(&mut self, n: u8, src: &mut PayloadSrc) -> u64 {
+        if self.left < n {
+            self.next_word(src);
+        }
+        let ret = self.word & low_mask(n);
+        (self.word, self.left) = (self.word.unbounded_shr(n as u32), self.left - n);
+        ret
+    }
+
+    /// Uniform in `0..k` for `k <= 2^16` (bias `<= k / 2^16`).
+    #[inline]
+    pub fn below(&mut self, k: usize, src: &mut PayloadSrc) -> usize {
+        ((self.bits(16, src) * k as u64) >> 16) as usize
+    }
+
+    #[inline]
+    fn next_word(&mut self, src: &mut PayloadSrc) {
+        if self.pos == Self::BYTES {
+            src.fill(&mut self.buf);
+            self.pos = 0;
+        }
+        let word = self.buf[self.pos..self.pos + 8].try_into().unwrap();
+        (self.word, self.left) = (u64::from_le_bytes(word), 64);
+        self.pos += 8;
     }
 }

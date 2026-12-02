@@ -3,7 +3,7 @@ use std::ops::ControlFlow;
 
 use image::RgbImage;
 
-use crate::payload::{PayloadDst, PayloadSrc};
+use crate::payload::{PayloadDst, PayloadSrc, RandPool};
 use crate::prelude::*;
 use crate::stego::{Cursor, HideReport, Hider, MethodParams, ParamBytes, Revealer};
 
@@ -57,6 +57,7 @@ impl AvgSum {
         &self,
         chunk: &[u8],
         value: u16,
+        rnd: &mut RandPool,
         src: &mut PayloadSrc,
     ) -> (u16, bool) {
         let sum = Self::chunk_sum(chunk);
@@ -68,7 +69,7 @@ impl AvgSum {
         let up = match up_m.cmp(&down_m) {
             Ordering::Less => true,
             Ordering::Greater => false,
-            Ordering::Equal => src.fill_bits(1) != 0,
+            Ordering::Equal => rnd.bits(1, src) != 0,
         };
         let room_up = u8::MAX as u16 * chunk.len() as u16 - sum;
         // One of the directions always fits: `room_up + sum >= 255 >= 2^bits`.
@@ -77,16 +78,25 @@ impl AvgSum {
     }
 
     /// `±1` per channel in a random order, cycling while `m > 0`. The caller checks the room.
-    fn spread(chunk: &mut [u8], mut m: u16, up: bool, src: &mut PayloadSrc) {
+    fn spread(
+        chunk: &mut [u8],
+        mut m: u16,
+        up: bool,
+        rnd: &mut RandPool,
+        src: &mut PayloadSrc,
+    ) {
+        if m == 0 {
+            return
+        }
+        let n = chunk.len();
         let mut order: [u8; Self::MAX_CHUNK_SIZE as usize] =
             std::array::from_fn(|i| i as u8);
-        let n = chunk.len();
         let (bound, step) = if up { (u8::MAX, 1) } else { (0, u8::MAX) };
         let mut first_pass = true;
         while m > 0 {
             for i in 0..n {
                 if first_pass {
-                    let j = i + ((src.fill_bits(32) * (n - i) as u64) >> 32) as usize;
+                    let j = i + rnd.below(n - i, src);
                     order.swap(i, j);
                 }
                 let x = &mut chunk[order[i] as usize];
@@ -120,12 +130,13 @@ impl Hider for AvgSum {
         src: &mut PayloadSrc,
     ) -> Result<HideReport> {
         let start = src.bits_taken();
+        let mut rnd = RandPool::default();
         let chans = stego.get_mut(cur.slot as usize..).unwrap_or_default();
         for chunk in chans.chunks_exact_mut(self.chunk_size as usize) {
             let Some(value) = src.take_slot(self.bits)? else { break };
             cur.slot += self.chunk_size as u64;
-            let (m, up) = self.choose_shift(chunk, value as u16, src);
-            Self::spread(chunk, m, up, src);
+            let (m, up) = self.choose_shift(chunk, value as u16, &mut rnd, src);
+            Self::spread(chunk, m, up, &mut rnd, src);
         }
         Ok(HideReport { bits: src.bits_taken() - start })
     }

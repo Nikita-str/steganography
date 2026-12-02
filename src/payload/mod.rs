@@ -13,7 +13,7 @@ mod tests;
 
 pub use dst::PayloadDst;
 pub use filler::{Filler, RngFiller, ZeroFiller};
-pub use src::PayloadSrc;
+pub use src::{PayloadSrc, RandPool};
 
 /// Mask of the low `n` bits, `n <= 64`.
 #[inline(always)]
