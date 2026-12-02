@@ -2,7 +2,6 @@ mod cli;
 use clap::Parser;
 use cli::{Cli, CliCmd, PicCmd};
 use steganography::prelude::*;
-use steganography::text::{RepeatCharHider, RepeatCharRevealer, RepeatConstTypo};
 
 fn main() {
     let start = std::time::Instant::now();
@@ -31,21 +30,9 @@ fn main_inner(cli: Cli) -> Result<()> {
             PicCmd::LessSignificantHide { .. } => args.less_sign_hide()?,
             PicCmd::LessSignificantReveal { .. } => args.less_sign_reveal()?,
         },
-        CliCmd::TxtCmd(args) => match &args.cmd {
-            cli::TxtCmd::RepeatHide { modified, msg, .. } => {
-                let ty = msg.ty();
-                let save = modified.clone();
-                let algo: RepeatCharHider<RepeatConstTypo> = args.try_into()?;
-                let hidden = algo.hide()?;
-                ty.do_action(hidden.into_bytes(), save)?;
-            }
-            cli::TxtCmd::RepeatReveal { save, .. } => {
-                let save = save.clone_inner();
-                let algo: RepeatCharRevealer = args.try_into()?;
-                let output = algo.reveal()?;
-
-                MsgType::File.do_action(output, save)?;
-            }
+        CliCmd::TxtCmd(args) => match args.cmd {
+            cli::TxtCmd::RepeatHide { .. } => args.repeat_hide()?,
+            cli::TxtCmd::RepeatReveal { .. } => args.repeat_reveal()?,
         },
     }
     Ok(())

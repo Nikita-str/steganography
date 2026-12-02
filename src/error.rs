@@ -42,10 +42,6 @@ pub enum Error {
     #[error("Header was not readed (img too small)")]
     UnreadedHeader,
     #[error(
-        "Not enough size of initial images in total (need to hide {0} bytes more). To fix it add more images into `--init` arg."
-    )]
-    NotEnoughSizeOfInit(usize),
-    #[error(
         "The output file readed unfully (maybe there are more modified pics?); need read {0} bytes more"
     )]
     UnfullResult(usize),
@@ -54,7 +50,7 @@ pub enum Error {
     #[error("Inconsistent initial text")]
     InconsistentInitText,
     #[error("The bit frequency {0} is too small, should be at least {MIN_BIT_FREQ}")]
-    TooSmallBitFreq(usize),
+    TooSmallBitFreq(u16),
     #[error(
         "Revealed bits do not form whole bytes (wrong bit frequency or corrupted text)"
     )]

@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use clap::{Parser, Subcommand};
 
 use image::RgbImage;
@@ -8,7 +6,7 @@ use steganography::png::algo::{self, AvgSum, Delta, LessSign};
 use steganography::png::prelude::*;
 use steganography::prelude::*;
 use steganography::stego::{Hider, MethodParams};
-use steganography::text::RepeatConstTypo;
+use steganography::text::{RepeatChar, RepeatConstTypo};
 
 // TODO: text in code comment
 // TODO: .webp
@@ -55,7 +53,7 @@ pub enum TxtCmd {
 
         #[arg(long = "freq")]
         /// Frequency of a repeat typo.
-        bit_freq: usize,
+        bit_freq: u16,
 
         #[arg(long = "typo-a", default_value_t = ' ')]
         /// Typo for cases when we cannot just repeat.
@@ -74,7 +72,7 @@ pub enum TxtCmd {
 
         #[arg(long = "freq")]
         /// Frequency of a repeat typo.
-        bit_freq: usize,
+        bit_freq: u16,
 
         #[command(flatten)]
         save: SaveArg,
@@ -326,42 +324,30 @@ impl PicArgs {
     }
 }
 
-impl TryFrom<TxtArgs> for steganography::text::RepeatCharHider<'static, RepeatConstTypo> {
-    type Error = steganography::Error;
-
-    fn try_from(args: TxtArgs) -> Result<Self> {
-        if let TxtCmd::RepeatHide { msg, bit_freq, typo_a, typo_b, modified: _ } =
-            args.cmd
-        {
-            Ok(Self {
-                initial: Cow::from(args.init.into_string()?),
-                bit_freq,
-                msg: Cow::Owned(msg.into_bytes()?),
-                typo: RepeatConstTypo::new(typo_a, typo_b),
-            })
-        } else {
-            Err(Error::Other(
-                "Cannot convert into args: command is not a txt repeat hide.".into(),
-            ))
-        }
+impl TxtArgs {
+    /// RepeatChar without a header: the payload ends with the end marker.
+    pub fn repeat_hide(self) -> Result<()> {
+        let TxtCmd::RepeatHide { msg, modified, bit_freq, typo_a, typo_b } = self.cmd
+        else {
+            return Err(PicArgs::wrong_cmd("txt repeat hide"))
+        };
+        let (ty, msg) = (msg.ty(), msg.into_bytes()?);
+        let cover = self.init.into_string()?;
+        let method = RepeatChar::new(bit_freq, RepeatConstTypo::new(typo_a, typo_b))?;
+        let mut stego = Vec::with_capacity(cover.len() + msg.len() * 8);
+        let mut filler = RngFiller::new(rand::rng());
+        method.hide_all(&cover, &msg, &mut stego, &mut filler)?;
+        ty.do_action(stego, modified)
     }
-}
 
-impl TryFrom<TxtArgs> for steganography::text::RepeatCharRevealer<'static> {
-    type Error = steganography::Error;
-
-    fn try_from(args: TxtArgs) -> Result<Self> {
-        if let TxtCmd::RepeatReveal { modified, bit_freq, .. } = args.cmd {
-            Ok(Self {
-                initial: Cow::from(args.init.into_string()?),
-                modified: Cow::from(modified.into_string()?),
-                bit_freq,
-                with_header: false,
-            })
-        } else {
-            Err(Error::Other(
-                "Cannot convert into args: command is not a txt repeat reveal.".into(),
-            ))
-        }
+    pub fn repeat_reveal(self) -> Result<()> {
+        let TxtCmd::RepeatReveal { modified, bit_freq, save } = self.cmd else {
+            return Err(PicArgs::wrong_cmd("txt repeat reveal"))
+        };
+        let (cover, stego) = (self.init.into_string()?, modified.into_string()?);
+        let mut msg = vec![];
+        RepeatChar::<RepeatConstTypo>::new(bit_freq, RepeatConstTypo::default())?
+            .reveal_all(&cover, &stego, &mut msg)?;
+        MsgType::File.do_action(msg, save.clone_inner())
     }
 }

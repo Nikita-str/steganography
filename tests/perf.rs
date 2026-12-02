@@ -3,7 +3,6 @@
 //! Results: `tests/out/perf_<case>_<release|debug>.txt` (overwritten on each run).
 //! Cases run one by one (`LOCK`), so parallel tests do not distort the timings.
 
-use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -16,7 +15,6 @@ use steganography::png::ImgPaths;
 use steganography::png::algo::{
     AvgSum, Delta, LessSign, hide_imgs, reveal_imgs, reveal_imgs_with_covers,
 };
-use steganography::reader::ConstBufReader;
 use steganography::stego::{
     HideSession, Hider, MethodParams, PlainHeader, RevealSession, Revealer,
 };
@@ -27,8 +25,7 @@ use steganography::text::s3_rw_ty::{S3CtorsRW, S3Signature, S3Type};
 use steganography::text::str_reader::StrReadWraper;
 use steganography::text::str_writer::WriterFmt;
 use steganography::text::time::TimeFormat;
-use steganography::text::{RepeatCharHider, RepeatCharRevealer, RepeatConstTypo};
-use steganography::writer::IterByteWriter;
+use steganography::text::{RepeatChar, RepeatConstTypo};
 use steganography::{MsgType, Result};
 
 static LOCK: Mutex<()> = Mutex::new(());
@@ -104,8 +101,7 @@ impl Report {
     }
 }
 
-/// Hide side: old `IterByteWriter` vs `PayloadSrc`; reveal side: old `ConstBufReader` vs
-/// `PayloadDst`; over a plain channel buffer. Plus `RngFiller`.
+/// `PayloadSrc` / `PayloadDst` over a plain channel buffer, plus `RngFiller`.
 #[test]
 #[ignore]
 fn perf_bits() {
@@ -142,35 +138,6 @@ fn perf_bits() {
                 out
             });
         assert!(got == msg, "payload bits={bits}: roundtrip mismatch");
-
-        // bits = 8 is not covered: `SingleByteWriter` / `ConstBufReader` mask overflows
-        if bits == 8 {
-            continue
-        }
-        report.measure(&format!("iter_byte_writer bits={bits}"), msg.len(), 3, || {
-            let mut w = IterByteWriter::new(msg.iter().copied(), bits);
-            for ch in chans.iter_mut() {
-                let done = w.write_bits(|v| {
-                    *ch = (*ch & keep) | v;
-                    true
-                });
-                if done {
-                    break
-                }
-            }
-        });
-
-        let got = report.measure(
-            &format!("const_buf_reader bits={bits}"),
-            msg.len(),
-            3,
-            || {
-                let mut r = ConstBufReader::new(msg.len(), bits);
-                r.read_while_can(&mut chans.iter().copied(), |it| Some(it.next()? & low));
-                r.take_buf()
-            },
-        );
-        assert!(got == msg, "bits={bits}: roundtrip mismatch");
     }
 
     let mut filler = RngFiller::new(rand::rng());
@@ -423,7 +390,7 @@ fn perf_repeat_char() {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/txt/Dostoevsky_Idiot.txt");
     let init = std::fs::read_to_string(path).unwrap();
-    const BIT_FREQ: usize = 5;
+    const BIT_FREQ: u16 = 5;
     let msg = rand_bytes(16 << 10);
     report.note(&format!(
         "init {} KiB ({} chars), bit_freq {BIT_FREQ}, msg {} KiB",
@@ -432,18 +399,17 @@ fn perf_repeat_char() {
         msg.len() / 1024
     ));
 
+    let method = RepeatChar::new(BIT_FREQ, RepeatConstTypo::new('.', ' ')).unwrap();
+    let mut filler = RngFiller::new(rand::rng());
     let modified = report.measure("repeat_char hide", msg.len(), 3, || {
-        let typo = RepeatConstTypo::new('.', ' ');
-        RepeatCharHider::new_ref(&init, &msg, BIT_FREQ, typo).hide().unwrap()
+        let mut out = Vec::with_capacity(init.len() + msg.len() * 8);
+        method.hide_all(&init, &msg, &mut out, &mut filler).unwrap();
+        String::from_utf8(out).unwrap()
     });
     let got = report.measure("repeat_char reveal", msg.len(), 3, || {
-        let revealer = RepeatCharRevealer {
-            initial: Cow::Borrowed(&init),
-            modified: Cow::Borrowed(&modified),
-            bit_freq: BIT_FREQ,
-            with_header: false,
-        };
-        revealer.reveal().unwrap()
+        let mut out = Vec::with_capacity(msg.len());
+        method.reveal_all(&init, &modified, &mut out).unwrap();
+        out
     });
     assert!(got == msg, "repeat_char: roundtrip mismatch");
     report.save();
