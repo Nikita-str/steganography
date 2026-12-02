@@ -23,6 +23,11 @@ impl<'a> PayloadDst<'a> {
         self.left = bits;
     }
 
+    /// Bits left until the limit; `u64::MAX` = no limit.
+    pub fn bits_left(&self) -> u64 {
+        self.left
+    }
+
     pub fn bits_put(&self) -> u64 {
         self.bytes_written * 8 + self.word_n as u64
     }

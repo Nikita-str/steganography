@@ -389,6 +389,44 @@ fn test_delta_reveal_size_mismatch() {
     assert!(matches!(res, Err(Error::ImageInconsistentSize(4, 4, 4, 5))));
 }
 
+/// Delta reveal puts up to 64 bits at once: a limit (or a start) mid-word keeps `cur` exact.
+#[test]
+fn test_delta_reveal_limit_mid_word() {
+    let mut rng = rand::rng();
+    let cover = random_img(&mut rng, true);
+    let stego = RgbImage::from_fn(cover.width(), cover.height(), |x, y| {
+        Rgb(cover.get_pixel(x, y).0.map(|c| c ^ rng.random::<u8>()))
+    });
+    for bits in 1..=MAX_BIT_PER_CHAN {
+        let delta = Delta::new(bits).unwrap();
+        let mask = (1u8 << bits) - 1;
+        let diffs = cover.iter().zip(stego.iter()).map(|(a, b)| a.abs_diff(*b) & mask);
+        let all: Vec<u8> = diffs.collect();
+        for start in [0, 1, 7, 33] {
+            for limit in [0, 1, 7, 63, 64, 65, 129, 200] {
+                let mut out = vec![];
+                let mut dst = PayloadDst::new(&mut out);
+                dst.set_limit(limit);
+                let mut cur = Cursor { slot: start };
+                let flow = delta.reveal(&cover, &stego, &mut cur, &mut dst).unwrap();
+                assert!(flow.is_break());
+                let slots = limit.div_ceil(bits as u64);
+                assert_eq!(cur.slot, start + slots, "bits {bits}, limit {limit}");
+
+                let (tail, tail_n) = dst.finish().unwrap();
+                let mut expect = vec![];
+                let mut expect_dst = PayloadDst::new(&mut expect);
+                expect_dst.set_limit(limit);
+                for d in &all[start as usize..(start + slots) as usize] {
+                    let _ = expect_dst.put(*d as u64, bits).unwrap();
+                }
+                assert_eq!(expect_dst.finish().unwrap(), (tail, tail_n));
+                assert_eq!(out, expect, "bits {bits}, limit {limit}");
+            }
+        }
+    }
+}
+
 #[test]
 fn test_avg_sum_params() {
     for (bits, chunk_size) in [(0, 8), (7, 8), (4, 0), (4, 65)] {

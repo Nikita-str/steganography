@@ -2,7 +2,7 @@ use std::ops::ControlFlow;
 
 use image::RgbImage;
 
-use crate::payload::{PayloadDst, PayloadSrc, RandPool};
+use crate::payload::{PayloadDst, PayloadSrc, RandPool, low_mask};
 use crate::prelude::*;
 use crate::stego::{Cursor, HideReport, Hider, MethodParams, ParamBytes, Revealer};
 
@@ -80,11 +80,20 @@ impl Revealer for Delta {
             let ((w0, h0), (w1, h1)) = (cover.dimensions(), stego.dimensions());
             return Err(Error::ImageInconsistentSize(w0, h0, w1, h1))
         }
-        let start = cur.slot as usize;
-        let pairs = cover.get(start..).unwrap_or_default().iter();
-        for (a, b) in pairs.zip(stego.get(start..).unwrap_or_default()) {
-            cur.slot += 1;
-            if dst.put(a.abs_diff(*b) as u64, self.bits)?.is_break() {
+        // up to 64 bits per `put`; `n` stops at the limit, so `cur` stays exact.
+        // The mask: a wrong cover gives `|a - b| >= 2^bits`, it must not spoil the word.
+        let (start, bits, mask) =
+            (cur.slot as usize, self.bits as usize, low_mask(self.bits));
+        let cover = cover.get(start..).unwrap_or_default().chunks(64 / bits);
+        let stego = stego.get(start..).unwrap_or_default().chunks(64 / bits);
+        for (ca, cb) in cover.zip(stego) {
+            let n = ca.len().min(dst.bits_left().div_ceil(bits as u64) as usize);
+            let mut word = 0;
+            for (i, (a, b)) in ca[..n].iter().zip(&cb[..n]).enumerate() {
+                word |= (a.abs_diff(*b) as u64 & mask) << (i * bits);
+            }
+            cur.slot += n as u64;
+            if dst.put(word, (n * bits) as u8)?.is_break() {
                 return Ok(ControlFlow::Break(()))
             }
         }
