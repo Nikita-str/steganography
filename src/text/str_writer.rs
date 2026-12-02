@@ -89,10 +89,8 @@ pub trait WriteExt {
     }
 }
 
-pub trait HiderByteWriter {
-    /// Can return some zeros on the end of `u64` on EOF
-    ///
-    /// `max_s3` is escluded
+pub trait HiddenByteWriter {
+    /// Writes a value `s3 < max_s3` (`max_s3` is excluded).
     fn write_s3_bytes(&mut self, max_s3: u64, s3: u64) -> std::io::Result<()>;
 }
 

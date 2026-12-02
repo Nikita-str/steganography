@@ -3,8 +3,8 @@
 // * 3 bits have S3 = 8
 // * HM: [00:00 ..= 23:59] have S3 = 24 * 60 = 1440
 
-use crate::text::str_reader::{HiderByteReader, ReadWraper, StrReadWraper};
-use crate::text::str_writer::WriteExt;
+use crate::text::str_reader::{HiddenByteReader, ReadWraper, StrReadWraper};
+use crate::text::str_writer::{HiddenByteWriter, WriteExt};
 use rand::{Rng, RngCore};
 use std::io::{Read as ReadIO, Write as WriteIO};
 
@@ -410,7 +410,7 @@ impl<'a, R: ReadIO> S3HiderBytesPair<'a, R> {
     }
 }
 
-impl<'a, R: ReadIO> HiderByteReader for S3HiderBytesPair<'a, R> {
+impl<'a, R: ReadIO> HiddenByteReader for S3HiderBytesPair<'a, R> {
     fn is_eof(&self) -> bool {
         self.bit_r.is_eof()
     }
@@ -442,6 +442,51 @@ impl<'a, R: ReadIO> HiderByteReader for S3HiderBytesPair<'a, R> {
         } else {
             Ok(self.take_bits(max_s3))
         }
+    }
+}
+
+/// Inverse of `S3HiderBytesPair`; call `finish` after the last value.
+pub struct S3RevealerBytesPair<'a, W: ?Sized> {
+    pub bit_w: &'a mut S3BitWriter,
+    pub w: &'a mut W,
+}
+
+impl<'a, W: WriteIO + ?Sized> S3RevealerBytesPair<'a, W> {
+    pub fn finish(&mut self) -> std::io::Result<()> {
+        if !self.bit_w.need_fill() {
+            self.bit_w.flush_chunk();
+        }
+        while let Some(bytes) = self.bit_w.try_take_chunk() {
+            self.w.write_all(&bytes.to_le_bytes())?;
+        }
+        let (bytes, bits) = self.bit_w.take_on_eof();
+        self.w.write_all(&bytes.to_le_bytes()[..bits as usize / 8])
+    }
+}
+
+impl<'a, W: WriteIO + ?Sized> HiddenByteWriter for S3RevealerBytesPair<'a, W> {
+    fn write_s3_bytes(&mut self, max_s3: u64, s3: u64) -> std::io::Result<()> {
+        check_max_s3(max_s3)?;
+        if s3 >= max_s3 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "s3 value is out of range",
+            ))
+        }
+        if max_s3 == 1 {
+            return Ok(())
+        }
+
+        if self.bit_w.need_fill() {
+            let bits = 64 - (max_s3 - 1).leading_zeros();
+            self.bit_w.set_chunk_size(bits as u8);
+        }
+        self.bit_w.write_s3(s3, max_s3);
+
+        if let Some(bytes) = self.bit_w.try_take_chunk() {
+            self.w.write_all(&bytes.to_le_bytes())?;
+        }
+        Ok(())
     }
 }
 
@@ -803,15 +848,21 @@ impl S3BitWriter {
             panic!("S3BitWriter: Need fill! (call `fill` & test if by `need_fill`)")
         }
 
-        self.bits_read += self.max_read_value * s3_value;
+        let read_after = self.max_read_value as u128 * s3 as u128;
+        let after_bit_len = 128 - read_after.leading_zeros() as u8;
 
-        let after_bit_len;
-        if let Some(read_after) = self.max_read_value.checked_mul(s3) {
-            after_bit_len = 64 - read_after.leading_zeros() as u8;
-            self.max_read_value = read_after;
-        } else {
-            after_bit_len = 65;
+        let mut s3_value = s3_value;
+        if self.chunk_sz < after_bit_len {
+            // mirror of `S3BitReader::take_bits`: only the low `keep` bits are data
+            let delta = after_bit_len - self.chunk_sz;
+            let n = 64 - (s3 - 1).leading_zeros() as u8;
+            let keep = n.saturating_sub(delta - 1);
+            s3_value &= u64::MAX.unbounded_shr(64 - keep as u32);
         }
+        self.bits_read = self
+            .bits_read
+            .wrapping_add(self.max_read_value.wrapping_mul(s3_value));
+        self.max_read_value = read_after as u64;
 
         //TODO: test `<` with s3 = [3, 7] & with s3 = [2, 2, 2] & with s3 = [4, 4]
         if self.chunk_sz < after_bit_len {
@@ -820,6 +871,16 @@ impl S3BitWriter {
             self.bits_read = 0;
             self.chunk_sz = 0;
         }
+    }
+
+    /// Pushes a partially read chunk (the values stream ended inside it).
+    pub fn flush_chunk(&mut self) {
+        if self.chunk_sz != 0 {
+            self.buf.fill_trimed(self.bits_read, self.chunk_sz);
+        }
+        self.max_read_value = 0;
+        self.bits_read = 0;
+        self.chunk_sz = 0;
     }
 
     pub fn set_chunk_size(&mut self, chunk_sz: u8) -> bool {

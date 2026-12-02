@@ -1,6 +1,6 @@
 use crate::text::s3::{RngMinimal, S3Reader, S3WriterInfo, S3WriterRand};
-use crate::text::str_reader::{HiderByteReader, PeakableReadExt, StrReadWraper};
-use crate::text::str_writer::{HiderByteWriter, WriteExt};
+use crate::text::str_reader::{HiddenByteReader, PeakableReadExt, StrReadWraper};
+use crate::text::str_writer::{HiddenByteWriter, WriteExt};
 use crate::text::txt_enum::{
     IsValidChar, TxtVariation, TxtVariationReader, TxtVariationWriter,
 };
@@ -94,7 +94,7 @@ impl TxtUniqueSetWriter {
 
     pub fn write_fixed_n<W: WriteExt, Rng: RngMinimal>(
         &mut self,
-        reader: &mut impl HiderByteReader,
+        reader: &mut impl HiddenByteReader,
         writer: &mut W,
         rng: &mut Rng,
         n: u64,
@@ -122,7 +122,7 @@ impl TxtUniqueSetWriter {
 
     pub fn write_rand<W: WriteExt, Rng: RngMinimal>(
         &mut self,
-        reader: &mut impl HiderByteReader,
+        reader: &mut impl HiddenByteReader,
         writer: &mut W,
         rng: &mut Rng,
     ) -> std::io::Result<()> {
@@ -160,7 +160,7 @@ impl TxtUniqueSetReader {
     pub fn read<R: std::io::Read>(
         &mut self,
         reader: &mut StrReadWraper<R>,
-        writer: &mut impl HiderByteWriter,
+        writer: &mut impl HiddenByteWriter,
     ) -> std::io::Result<()> {
         self.used_set.fill(false);
 
@@ -205,7 +205,10 @@ impl TxtUniqueSetReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::s3::{S3BitReader, S3HiderBytesPair};
+    use crate::text::s3::{
+        S3BitReader, S3BitWriter, S3HiderBytesPair, S3RevealerBytesPair,
+    };
+    use crate::text::txt_enum::IsValidCharEng;
 
     #[test]
     fn test_unique_set_rw() {
@@ -250,8 +253,109 @@ mod tests {
         println!("set: {s}");
     }
 
+    /// # Returns
+    /// `(cover_text, revealed_bytes)`
+    fn roundtrip(
+        words: &[&'static str],
+        data: &[u8],
+        fixed_n: Option<u64>,
+    ) -> (String, Vec<u8>) {
+        let mut rng = rand::rng();
+        let new_set = || {
+            let mut set = TxtUniqueSet::with_capacity(words.len());
+            set.add_str_iter(words.iter().copied());
+            set
+        };
+
+        let mut src = data;
+        let src_ref = &mut src;
+        let mut bit_r = S3BitReader::new(src_ref, &mut rng).unwrap();
+        let mut hider_r = S3HiderBytesPair { bit_r: &mut bit_r, r: src_ref };
+
+        let mut set_w = new_set().seal_w();
+        let mut text = Vec::new();
+        let mut sets = 0;
+        while !hider_r.is_eof() {
+            assert!(sets < 10_000, "hider does not reach EOF");
+            match fixed_n {
+                Some(n) => set_w.write_fixed_n(&mut hider_r, &mut text, &mut rng, n),
+                None => set_w.write_rand(&mut hider_r, &mut text, &mut rng),
+            }
+            .unwrap();
+            text.write_char('\n').unwrap();
+            sets += 1;
+        }
+
+        let eng = IsValidChar::Eng(IsValidCharEng::new_any());
+        let mut set_r = new_set().seal_r(eng, None);
+        let mut str_r = StrReadWraper::new_std(&text[..]);
+        let mut bit_w = S3BitWriter::new();
+        let mut revealed = Vec::new();
+        let mut reveal_w = S3RevealerBytesPair { bit_w: &mut bit_w, w: &mut revealed };
+        for _ in 0..sets {
+            set_r.read(&mut str_r, &mut reveal_w).unwrap();
+            str_r.wrap_mut().read_char_expect('\n', false).unwrap();
+        }
+        reveal_w.finish().unwrap();
+
+        let text = String::from_utf8(text).unwrap();
+        assert!(revealed.len() >= data.len(), "too short: {revealed:?}\n{text}");
+        assert_eq!(&revealed[..data.len()], data, "\n{text}");
+        (text, revealed)
+    }
+
+    #[test]
+    #[ignore = "example: prints the cover text, run with `--ignored --nocapture`"]
+    fn example_unique_set_hide_reveal() {
+        let data = "let mut rng = rand::rng();\nrng.random_range(0..10);";
+        let (text, revealed) = roundtrip(&DINOS, data.as_bytes(), None);
+        let (payload, tail) = revealed.split_at(data.len());
+
+        println!("### hidden ({} bytes):\n{data}\n", data.len());
+        println!("### cover text ({} bytes):\n{text}", text.len());
+        println!("### revealed:\n{}\n", String::from_utf8_lossy(payload));
+        println!("### random tail ({} bytes, no length yet): {tail:?}", tail.len());
+
+        assert_eq!(data, &String::from_utf8_lossy(payload));
+    }
+
+    const DINOS: [&str; 10] = [
+        "Abelisaurus",
+        "Baryonyx",
+        "Carnotaurus",
+        "Dracorex",
+        "Gallimimus",
+        "Iguanodon",
+        "Maiasaura",
+        "Oviraptor",
+        "Troodon",
+        "Utahraptor",
+    ];
+
+    #[test]
+    fn test_unique_set_write_read() {
+        let data: Vec<u8> = (0..=255).collect();
+        roundtrip(&DINOS, &data, Some(4));
+        roundtrip(&DINOS, &data, Some(10));
+        roundtrip(&DINOS[..8], &data, Some(3));
+        roundtrip(&DINOS[..2], &data, Some(1));
+        roundtrip(&DINOS, &[], Some(4));
+    }
+
+    #[test]
+    fn test_unique_set_write_read_random() {
+        use rand::Rng;
+        let mut rng = rand::rng();
+        for _ in 0..60 {
+            let words = &DINOS[..rng.random_range(2..=DINOS.len())];
+            let data: Vec<u8> =
+                (0..rng.random_range(0..300)).map(|_| rng.random()).collect();
+            roundtrip(words, &data, None);
+        }
+    }
+
     struct ConstReader(u64);
-    impl HiderByteReader for ConstReader {
+    impl HiddenByteReader for ConstReader {
         fn is_eof(&self) -> bool {
             false
         }

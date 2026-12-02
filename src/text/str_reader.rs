@@ -604,7 +604,7 @@ impl<R: std::io::Read> std::io::Read for ReadWraper<R> {
     }
 }
 
-pub trait HiderByteReader {
+pub trait HiddenByteReader {
     fn is_eof(&self) -> bool;
 
     /// Can return some zeros on the end of `u64` on EOF
