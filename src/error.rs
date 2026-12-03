@@ -58,6 +58,8 @@ pub enum Error {
     UnknownKeystreamName(String),
     #[error("Keystream id {id} or name `{name}` is already registered")]
     KeystreamTaken { id: u8, name: &'static str },
+    #[error("KDF error: {0}")]
+    Kdf(String),
     /// Can be useful for lib user errors
     #[error("{0}")]
     Other(String),

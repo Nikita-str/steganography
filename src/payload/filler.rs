@@ -1,6 +1,6 @@
 use super::low_mask;
 use crate::keystream::{
-    FILLER_STREAM, Keystream, KeystreamKind, KeystreamRegistry, random_seed,
+    FILLER_STREAM, Keystream, KeystreamKind, KeystreamRegistry, Seed, random_seed,
 };
 
 /// Source of bits for the cover area without payload.
@@ -48,7 +48,12 @@ impl<K: Keystream> StreamFiller<K> {
 impl StreamFiller<Box<dyn Keystream>> {
     /// Unkeyed: a random seed, nothing to share with the revealer.
     pub fn os_seeded(kind: &KeystreamKind) -> Self {
-        Self::new(kind.stream(&random_seed(), FILLER_STREAM))
+        Self::keyed(kind, &random_seed())
+    }
+
+    /// `seed` from a `Kdf`, so the revealer can repeat the stream.
+    pub fn keyed(kind: &KeystreamKind, seed: &Seed) -> Self {
+        Self::new(kind.stream(seed, FILLER_STREAM))
     }
 }
 impl Default for StreamFiller<Box<dyn Keystream>> {

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use image::{Rgb, RgbImage};
 use rand::Rng;
+use steganography::kdf::{Argon2Kdf, Kdf};
 use steganography::keystream::{KeystreamRegistry, RngStream};
 use steganography::payload::{Filler, PayloadDst, PayloadSrc, StreamFiller, ZeroFiller};
 use steganography::png::ImgPaths;
@@ -423,5 +424,27 @@ fn perf_repeat_char() {
         out
     });
     assert!(got == msg, "repeat_char: roundtrip mismatch");
+    report.save();
+}
+
+/// Argon2 presets (one derive each); compare with and without `--features kdf-parallel`.
+#[test]
+#[ignore]
+fn perf_kdf() {
+    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut report = Report::new("kdf");
+    report.note(&format!("kdf-parallel: {}", cfg!(feature = "kdf-parallel")));
+    let presets = [
+        ("argon2 fast", Argon2Kdf::FAST),
+        ("argon2 moderate", Argon2Kdf::MODERATE),
+        ("argon2 pre strong", Argon2Kdf::PRE_STRONG),
+        #[cfg(not(debug_assertions))]
+        ("argon2 strong", Argon2Kdf::STRONG),
+    ];
+    for (name, kdf) in presets {
+        let name = format!("{name} {}MiB t{} p{}", kdf.m_kib() >> 10, kdf.t(), kdf.p());
+        report
+            .measure(&name, 0, 3, || kdf.derive(b"secret", b"stego/perf/salt").unwrap());
+    }
     report.save();
 }
