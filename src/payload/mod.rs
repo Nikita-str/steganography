@@ -1,7 +1,8 @@
 //! Payload bit stream shared by all methods (LE bit order: the low bit of a byte goes first).
 //!
-//! - `src`: `PayloadSrc` (hide: bytes -> bits, filler after EOF);
-//! - `dst`: `PayloadDst` (reveal: bits -> bytes, optional bit limit);
+//! - `src`: `PayloadSrc` (hide: bytes -> bits, padding after EOF, hider randomness, optional
+//!   whitening);
+//! - `dst`: `PayloadDst` (reveal: bits -> bytes, optional bit limit and whitening);
 //! - `filler`: `Filler`, `StreamFiller`, `ZeroFiller`.
 
 mod dst;

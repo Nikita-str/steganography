@@ -123,7 +123,7 @@ impl<T: RepeatTypo, W: Write + ?Sized> RepeatChar<T, W> {
         cover: &str,
         msg: &[u8],
         stego: &mut W,
-        filler: &mut dyn Filler,
+        rng: &mut dyn Filler,
     ) -> Result<()> {
         let mut cur = Cursor::default();
         let (need, cap) = (msg.len() as u64 * 8, self.capacity(cover, &cur));
@@ -131,7 +131,7 @@ impl<T: RepeatTypo, W: Write + ?Sized> RepeatChar<T, W> {
             return Err(Error::CapacityExceeded { bits_left: need - cap })
         }
         let mut r = msg;
-        let mut src = PayloadSrc::new(&mut r, filler);
+        let mut src = PayloadSrc::new(&mut r, rng);
         self.hide(cover, stego, &mut cur, &mut src)?;
         self.fill_rest(cover, stego, &mut cur, &mut src)?;
         stego.flush()?;

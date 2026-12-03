@@ -4,7 +4,7 @@ use std::ops::ControlFlow;
 use rand::{Rng, RngExt};
 
 use super::*;
-use crate::keystream::{FILLER_STREAM, Keystream, KeystreamRegistry, random_seed};
+use crate::keystream::{DATA_STREAM, Keystream, KeystreamRegistry, random_seed};
 
 /// `BufRead` that returns 1..=3 bytes per `fill_buf`.
 struct Chunked<'a> {
@@ -122,7 +122,56 @@ fn test_payload_take_or_fill() {
     assert_eq!(src.take_or_fill(10).unwrap(), 0b11_1111_1010);
     assert_eq!(src.take_or_fill(64).unwrap(), u64::MAX);
     assert_eq!(src.take_or_fill(0).unwrap(), 0);
-    assert_eq!(src.fill_bits(3), 0b111);
+    assert_eq!(src.pad_bits(3), 0b111);
+    assert_eq!(src.rand_bits(3), 0b111);
+}
+
+/// Takes random `n` (hider draws between them) through a whitened src into plain bytes, then
+/// back through a plain src (other `n`) into a whitened dst.
+fn whitened_roundtrip(rng: &mut impl Rng, data: &[u8]) {
+    let (kind, seed) = (KeystreamRegistry::DEFAULT, random_seed());
+    let mut ks_bytes = vec![0; data.len() + 8];
+    kind.stream(&seed, DATA_STREAM).fill_stream(&mut ks_bytes);
+    let keyed = || StreamFiller::keyed(&kind, &seed, DATA_STREAM);
+
+    let (mut r, mut ks, mut hider) = (data, keyed(), OnesFiller);
+    let mut src = PayloadSrc::new(&mut r, &mut hider).with_whitening(&mut ks);
+    let mut white = vec![];
+    let mut dst = PayloadDst::new(&mut white);
+    while !src.is_eof().unwrap() {
+        let (bits, real) = src.take(rng.random_range(1..=64)).unwrap();
+        let _ = dst.put(bits, real).unwrap();
+        src.rand_bits(rng.random_range(0..=64));
+    }
+    assert_eq!(dst.finish().unwrap(), (0, 0));
+    let expect: Vec<_> = data.iter().zip(&ks_bytes).map(|(d, k)| d ^ k).collect();
+    assert_eq!(white, expect, "payload ^ keystream");
+    let pad = u64::from_le_bytes(ks_bytes[data.len()..].try_into().unwrap());
+    assert_eq!(src.take_or_fill(64).unwrap(), pad, "padding = zeros ^ keystream");
+
+    let (mut r, mut zero, mut ks) = (&white[..], ZeroFiller, keyed());
+    let mut src = PayloadSrc::new(&mut r, &mut zero);
+    let mut out = vec![];
+    let mut dst = PayloadDst::new(&mut out).with_whitening(&mut ks);
+    while !src.is_eof().unwrap() {
+        let (bits, real) = src.take(rng.random_range(1..=64)).unwrap();
+        let _ = dst.put(bits, real).unwrap();
+    }
+    dst.finish().unwrap();
+    assert_eq!(out, data);
+}
+
+#[test]
+fn test_payload_whitened_random() {
+    let mut rng = rand::rng();
+    for _ in 0..300 {
+        let len = rng.random_range(0..300);
+        let mut data = rand_bytes(&mut rng, len);
+        if rng.random() {
+            data.fill(0);
+        }
+        whitened_roundtrip(&mut rng, &data);
+    }
 }
 
 #[test]
@@ -233,11 +282,11 @@ fn test_payload_dst_tail() {
 #[test]
 fn test_stream_filler_bits_follow_keystream() {
     let (seed, kind) = (random_seed(), KeystreamRegistry::DEFAULT);
-    let ks = kind.stream(&seed, FILLER_STREAM);
+    let ks = kind.stream(&seed, DATA_STREAM);
     let (mut filler, mut same) =
-        (StreamFiller::new(ks), StreamFiller::new(kind.stream(&seed, FILLER_STREAM)));
+        (StreamFiller::new(ks), StreamFiller::new(kind.stream(&seed, DATA_STREAM)));
     let mut bytes = vec![0; 4096];
-    kind.stream(&seed, FILLER_STREAM).fill_stream(&mut bytes);
+    kind.stream(&seed, DATA_STREAM).fill_stream(&mut bytes);
 
     let mut rng = rand::rng();
     let mut at = 0usize;

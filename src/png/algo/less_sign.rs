@@ -94,7 +94,7 @@ impl LessSign {
         let (n, keep) = (self.bits, self.keep_mask());
         let slots = Self::slots_from::<GRAY>(img, cur.slot);
         for slot in slots.chunks_exact_mut(Self::slot_len::<GRAY>()) {
-            Self::put_slot::<GRAY>(slot, src.fill_bits(n) as u8, keep);
+            Self::put_slot::<GRAY>(slot, src.pad_bits(n) as u8, keep);
             cur.slot += 1;
         }
     }

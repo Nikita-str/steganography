@@ -23,7 +23,7 @@ impl S3DigitSrc {
         self.open
     }
 
-    /// Opens a chunk of `1..=64` bits (filler above the payload at its end).
+    /// Opens a chunk of `1..=64` bits (padding above the payload at its end).
     /// # Returns
     /// `false` (nothing is opened) if no payload bits are left.
     pub fn open(&mut self, n: u8, src: &mut PayloadSrc) -> Result<bool> {
@@ -48,7 +48,7 @@ impl S3DigitSrc {
         if count == 1 {
             return self.x
         }
-        self.x + span * src.filler().r64_range_excl(0..count)
+        self.x + span * src.rng().r64_range_excl(0..count)
     }
 }
 

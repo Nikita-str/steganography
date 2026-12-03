@@ -3,7 +3,8 @@ use std::ops::ControlFlow;
 use rand::{Rng, RngExt};
 
 use super::*;
-use crate::payload::{Filler, PayloadDst, PayloadSrc, ZeroFiller};
+use crate::keystream::{DATA_STREAM, Keystream, KeystreamRegistry, Seed, random_seed};
+use crate::payload::{Filler, PayloadDst, PayloadSrc, StreamFiller, ZeroFiller};
 use crate::{Error, MsgType, Result};
 
 /// Toy LSB: a slot is a byte, it holds `bits` low bits.
@@ -53,7 +54,7 @@ impl Hider for ToyLsb {
     ) -> Result<()> {
         let mask = self.mask();
         for byte in &mut stego[cur.slot as usize..] {
-            *byte = (*byte & !mask) | src.fill_bits(self.bits) as u8;
+            *byte = (*byte & !mask) | src.pad_bits(self.bits) as u8;
         }
         cur.slot = stego.len() as u64;
         Ok(())
@@ -107,11 +108,17 @@ impl Filler for OnesFiller {
     }
 }
 
+fn keyed(seed: &Seed) -> StreamFiller<Box<dyn Keystream>> {
+    StreamFiller::keyed(&KeystreamRegistry::DEFAULT, seed, DATA_STREAM)
+}
+
+/// `white`: the data segment is whitened by this seed.
 fn hide_all(
     data: &[u8],
     bits: u8,
     carriers: &mut [Vec<u8>],
     filler: &mut dyn Filler,
+    white: Option<&Seed>,
 ) -> Result<()> {
     let method = ToyLsb { bits };
     let mut s = HideSession::new(
@@ -122,7 +129,11 @@ fn hide_all(
         data.len() as u64,
     )?;
     let mut r = data;
+    let mut ks = white.map(keyed);
     let mut src = PayloadSrc::new(&mut r, filler);
+    if let Some(ks) = &mut ks {
+        src = src.with_whitening(ks);
+    }
     for c in carriers {
         if s.next(&mut src, &(), c)?.is_break() {
             break
@@ -131,9 +142,12 @@ fn hide_all(
     s.finish(&mut src)
 }
 
-fn reveal_all(carriers: &[Vec<u8>]) -> Result<(Vec<u8>, MsgType)> {
-    let mut out = vec![];
+fn reveal_all(carriers: &[Vec<u8>], white: Option<&Seed>) -> Result<(Vec<u8>, MsgType)> {
+    let (mut out, mut ks) = (vec![], white.map(keyed));
     let mut dst = PayloadDst::new(&mut out);
+    if let Some(ks) = &mut ks {
+        dst = dst.with_whitening(ks);
+    }
     let mut s = RevealSession::new(PlainHeader, HEADER_METHOD);
     for c in carriers {
         if s.next(&mut dst, &(), c)?.is_break() {
@@ -179,7 +193,9 @@ fn test_session_random_roundtrip() {
         let orig = carriers.clone();
         let slots = carriers.iter().map(Vec::len).sum::<usize>() - HEADER_SLOTS;
 
-        let res = hide_all(&data, bits, &mut carriers, &mut ZeroFiller);
+        let seed = random_seed();
+        let white = rng.random::<bool>().then_some(&seed);
+        let res = hide_all(&data, bits, &mut carriers, &mut ZeroFiller, white);
         if data.len() * 8 > slots * bits as usize {
             let Err(Error::CapacityExceeded { bits_left }) = res else {
                 panic!("{res:?}")
@@ -193,7 +209,7 @@ fn test_session_random_roundtrip() {
             assert!(c.iter().zip(o).all(|(c, o)| c & high == o & high));
         }
 
-        let (out, ty) = reveal_all(&carriers).unwrap();
+        let (out, ty) = reveal_all(&carriers, white).unwrap();
         assert_eq!(out, data);
         assert_eq!(ty, MsgType::File);
     }
@@ -203,7 +219,7 @@ fn test_session_random_roundtrip() {
 fn test_session_segments_in_one_carrier() {
     let data = b"segment";
     let mut carriers = vec![vec![0; HEADER_SLOTS + data.len() * 8 / 3 + 10]];
-    hide_all(data, 3, &mut carriers, &mut OnesFiller).unwrap();
+    hide_all(data, 3, &mut carriers, &mut OnesFiller, None).unwrap();
 
     let c = &carriers[0];
     let data_end = HEADER_SLOTS + (data.len() * 8).div_ceil(3);
@@ -212,30 +228,53 @@ fn test_session_segments_in_one_carrier() {
     assert_eq!(c[data_end - 1], 0b101, "the last chunk is filled up");
     assert!(c[data_end..].iter().all(|b| *b == 0b111), "the rest is filled");
 
-    assert_eq!(reveal_all(&carriers).unwrap().0, data);
+    assert_eq!(reveal_all(&carriers, None).unwrap().0, data);
+}
+
+/// Zero data: the data area is the keystream, the padding goes on with it; the header is plain.
+#[test]
+fn test_session_whitened() {
+    let (seed, data) = (random_seed(), [0u8; 60]);
+    let carriers = || vec![vec![0; HEADER_SLOTS + 50], vec![0; 30]];
+    let mut white = carriers();
+    hide_all(&data, 8, &mut white, &mut OnesFiller, Some(&seed)).unwrap();
+    let mut plain = carriers();
+    hide_all(&data, 8, &mut plain, &mut OnesFiller, None).unwrap();
+    assert_eq!(white[0][..HEADER_SLOTS], plain[0][..HEADER_SLOTS], "plain header");
+
+    let mut ks = vec![0; 80];
+    KeystreamRegistry::DEFAULT
+        .stream(&seed, DATA_STREAM)
+        .fill_stream(&mut ks);
+    assert_eq!(white[0][HEADER_SLOTS..], ks[..50]);
+    assert_eq!(white[1][..], ks[50..]);
+
+    assert_eq!(reveal_all(&white, Some(&seed)).unwrap().0, data);
+    assert_ne!(reveal_all(&white, None).unwrap().0, data);
+    assert_ne!(reveal_all(&white, Some(&random_seed())).unwrap().0, data);
 }
 
 #[test]
 fn test_session_empty_payload() {
     let mut carriers = vec![vec![0; HEADER_SLOTS], vec![0; 4]];
-    hide_all(&[], 4, &mut carriers, &mut ZeroFiller).unwrap();
-    assert_eq!(reveal_all(&carriers).unwrap().0, b"");
+    hide_all(&[], 4, &mut carriers, &mut ZeroFiller, None).unwrap();
+    assert_eq!(reveal_all(&carriers, None).unwrap().0, b"");
 }
 
 #[test]
 fn test_session_header_does_not_fit() {
     let mut carriers = vec![vec![0; HEADER_SLOTS - 1], vec![0; 1000]];
-    let res = hide_all(b"x", 4, &mut carriers, &mut ZeroFiller);
+    let res = hide_all(b"x", 4, &mut carriers, &mut ZeroFiller, None);
     assert!(matches!(res, Err(Error::HeaderDoesNotFit)));
-    assert!(matches!(reveal_all(&carriers), Err(Error::UnreadedHeader)));
+    assert!(matches!(reveal_all(&carriers, None), Err(Error::UnreadedHeader)));
 }
 
 #[test]
 fn test_session_unfull_reveal() {
     let data = [0xA5; 40];
     let mut carriers = vec![vec![0; HEADER_SLOTS + 40], vec![0; 100]];
-    hide_all(&data, 4, &mut carriers, &mut ZeroFiller).unwrap();
-    let res = reveal_all(&carriers[..1]);
+    hide_all(&data, 4, &mut carriers, &mut ZeroFiller, None).unwrap();
+    let res = reveal_all(&carriers[..1], None);
     assert!(matches!(res, Err(Error::UnfullResult(20))), "{res:?}");
 }
 

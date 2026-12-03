@@ -4,6 +4,7 @@ use image::{Rgb, RgbImage};
 use rand::{Rng, RngExt};
 
 use super::*;
+use crate::keystream::{DATA_STREAM, KeystreamRegistry, Seed};
 use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use crate::png::prelude::*;
 use crate::prelude::*;
@@ -12,6 +13,12 @@ use crate::stego::{
 };
 
 const MSG: &[u8] = b"Roundtrip message for the png methods: 0123456789!";
+/// The in-memory roundtrips are whitened, the file ones are plain.
+const SEED: Seed = [7; 32];
+
+fn keyed() -> StreamFiller<Box<dyn crate::keystream::Keystream>> {
+    StreamFiller::keyed(&KeystreamRegistry::DEFAULT, &SEED, DATA_STREAM)
+}
 
 fn tmp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join("stego_png_algo_tests").join(name);
@@ -102,8 +109,8 @@ where
     let mut s =
         HideSession::new(&PlainHeader, header, method, MsgType::File, len).unwrap();
     let mut r = data;
-    let mut filler = StreamFiller::default();
-    let mut src = PayloadSrc::new(&mut r, &mut filler);
+    let (mut filler, mut ks) = (StreamFiller::default(), keyed());
+    let mut src = PayloadSrc::new(&mut r, &mut filler).with_whitening(&mut ks);
     let mut used = 0;
     for img in imgs.iter_mut() {
         used += 1;
@@ -123,8 +130,8 @@ where
     R: Revealer<Stego = RgbImage> + MethodParams,
     R::Cover: Sized,
 {
-    let mut out = vec![];
-    let mut dst = PayloadDst::new(&mut out);
+    let (mut out, mut ks) = (vec![], keyed());
+    let mut dst = PayloadDst::new(&mut out).with_whitening(&mut ks);
     let mut s = RevealSession::new(PlainHeader, header);
     for (cover, img) in covers.iter().zip(imgs) {
         if s.next(&mut dst, cover, img).unwrap().is_break() {

@@ -211,9 +211,9 @@ impl<W: WriteExt> S3Csv<W> {
         &self,
         msg: &mut dyn BufRead,
         stego: &mut W,
-        filler: &mut dyn Filler,
+        rng: &mut dyn Filler,
     ) -> Result<()> {
-        let (mut cur, mut src) = (Cursor::default(), PayloadSrc::new(msg, filler));
+        let (mut cur, mut src) = (Cursor::default(), PayloadSrc::new(msg, rng));
         self.hide(&(), stego, &mut cur, &mut src)?;
         self.fill_rest(&(), stego, &mut cur, &mut src)
     }
@@ -235,7 +235,7 @@ impl<W: WriteExt> S3Csv<W> {
         x: Option<u64>,
         w: &mut W,
         cur: &mut Cursor,
-        filler: &mut dyn Filler,
+        rng: &mut dyn Filler,
     ) -> std::io::Result<()> {
         let col = self.col(cur.slot);
         if cur.slot == 0 {
@@ -243,7 +243,7 @@ impl<W: WriteExt> S3Csv<W> {
         } else if col != 0 {
             w.write_char(self.sep.sep)?;
         }
-        let rng = &mut FillerRng(filler);
+        let rng = &mut FillerRng(rng);
         match x {
             Some(x) => writer.write(x, w, rng)?,
             None => writer.write_fake(w, rng)?,
@@ -288,7 +288,7 @@ impl<W: WriteExt> Hider for S3Csv<W> {
                 }
                 digits.digit(radix, src)
             };
-            self.write_field(&mut writers[col], Some(x), w, cur, src.filler())?;
+            self.write_field(&mut writers[col], Some(x), w, cur, src.rng())?;
         }
         Ok(HideReport { bits: src.bits_taken() - start })
     }
@@ -305,7 +305,7 @@ impl<W: WriteExt> Hider for S3Csv<W> {
         let mut writers = self.writers(cur);
         while cur.slot == 0 || self.col(cur.slot) != 0 {
             let col = self.col(cur.slot);
-            self.write_field(&mut writers[col], None, w, cur, src.filler())?;
+            self.write_field(&mut writers[col], None, w, cur, src.rng())?;
         }
         Ok(())
     }

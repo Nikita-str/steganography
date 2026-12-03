@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use super::{Argon2Kdf, Kdf, SecretFile, SecretSource};
 use crate::Error;
-use crate::keystream::KeystreamRegistry;
+use crate::keystream::{DATA_STREAM, KeystreamRegistry};
 use crate::payload::{Filler, StreamFiller};
 
 const SALT: &[u8] = b"stego/test/salt";
@@ -43,9 +43,13 @@ fn test_argon2_errors() {
 
 #[test]
 fn test_presets_valid() {
-    for kdf in
-        [Argon2Kdf::FAST, Argon2Kdf::MODERATE, Argon2Kdf::PRE_STRONG, Argon2Kdf::STRONG, Argon2Kdf::DEFAULT]
-    {
+    for kdf in [
+        Argon2Kdf::FAST,
+        Argon2Kdf::MODERATE,
+        Argon2Kdf::PRE_STRONG,
+        Argon2Kdf::STRONG,
+        Argon2Kdf::DEFAULT,
+    ] {
         assert!(Argon2Kdf::new(kdf.m_kib(), kdf.t(), kdf.p()).is_ok());
     }
 }
@@ -75,7 +79,7 @@ fn test_secret_sources() {
 fn test_keyed_filler() {
     let kind = KeystreamRegistry::DEFAULT;
     let words = |seed| {
-        let mut filler = StreamFiller::keyed(&kind, &seed);
+        let mut filler = StreamFiller::keyed(&kind, &seed, DATA_STREAM);
         (0..64).map(|_| filler.bits(64)).collect::<Vec<_>>()
     };
     let seed = fast(b"secret", SALT);

@@ -66,8 +66,8 @@ impl TxtArgs {
         let cover = self.init.into_string()?;
         let method = RepeatChar::new(bit_freq, RepeatConstTypo::new(typo_a, typo_b))?;
         let mut stego = Vec::with_capacity(cover.len() + msg.len() * 8);
-        let mut filler = StreamFiller::default();
-        method.hide_all(&cover, &msg, &mut stego, &mut filler)?;
+        let mut rng = StreamFiller::default();
+        method.hide_all(&cover, &msg, &mut stego, &mut rng)?;
         msg::output(ty, stego, modified)
     }
 

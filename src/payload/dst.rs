@@ -1,11 +1,13 @@
 use std::io::{Result, Write};
 use std::ops::ControlFlow;
 
-use super::low_mask;
+use super::{Filler, low_mask};
 
 /// Reveal side: payload bits → bytes, collected in a `u64` word.
 pub struct PayloadDst<'a> {
     w: &'a mut dyn Write,
+    /// The hider's whitening keystream: XORed back.
+    white: Option<&'a mut dyn Filler>,
     word: u64,
     word_n: u8,
     bytes_written: u64,
@@ -15,7 +17,21 @@ pub struct PayloadDst<'a> {
 
 impl<'a> PayloadDst<'a> {
     pub fn new(w: &'a mut dyn Write) -> Self {
-        Self { w, word: 0, word_n: 0, bytes_written: 0, left: u64::MAX }
+        Self {
+            w,
+            white: None,
+            word: 0,
+            word_n: 0,
+            bytes_written: 0,
+            left: u64::MAX,
+        }
+    }
+
+    /// The keystream of `PayloadSrc::with_whitening`.
+    pub fn with_whitening(mut self, keystream: &'a mut dyn Filler) -> Self {
+        debug_assert_eq!(self.bits_put(), 0);
+        self.white = Some(keystream);
+        self
     }
 
     /// Stop after `bits` more bits: `put` returns `Break` on reaching it.
@@ -90,7 +106,10 @@ impl<'a> PayloadDst<'a> {
     }
 
     #[inline(always)]
-    fn push(&mut self, bits: u64, n: u8) -> Result<()> {
+    fn push(&mut self, mut bits: u64, n: u8) -> Result<()> {
+        if let Some(ks) = &mut self.white {
+            bits ^= ks.bits(n);
+        }
         let free = 64 - self.word_n;
         if n < free {
             self.word |= bits << self.word_n;

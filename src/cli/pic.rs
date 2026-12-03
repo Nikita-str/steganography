@@ -159,8 +159,8 @@ impl PicArgs {
         let modified_img = ImgPaths::new_any(info.modified_img);
 
         let mut r = &msg[..];
-        let mut filler = StreamFiller::default();
-        let mut src = PayloadSrc::new(&mut r, &mut filler);
+        let mut rng = StreamFiller::default();
+        let mut src = PayloadSrc::new(&mut r, &mut rng);
         let len = msg.len() as u64;
         Ok(algo::hide_imgs(
             header,

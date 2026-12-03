@@ -11,5 +11,7 @@ mod registry;
 #[cfg(test)]
 mod tests;
 
-pub use keystream::{FILLER_STREAM, Keystream, RngStream, Seed, StreamId, random_seed};
+pub use keystream::{
+    DATA_STREAM, HIDER_STREAM, Keystream, RngStream, Seed, StreamId, random_seed,
+};
 pub use registry::{KeystreamCtor, KeystreamKind, KeystreamRegistry};

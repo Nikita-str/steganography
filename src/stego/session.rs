@@ -53,7 +53,7 @@ impl<H: Hider + MethodParams> HideSession<H> {
     ) -> Result<ControlFlow<()>> {
         let mut cur = Cursor::default();
         if let Some(bytes) = self.header.take() {
-            self.hide_header(&bytes, cover, stego, &mut cur, src.filler())?;
+            self.hide_header(&bytes, cover, stego, &mut cur, src.rng())?;
         }
         self.method.hide(cover, stego, &mut cur, src)?;
         if !src.is_eof()? {
@@ -84,7 +84,7 @@ impl<H: Hider + MethodParams> HideSession<H> {
         cover: &H::Cover,
         stego: &mut H::Stego,
         cur: &mut Cursor,
-        filler: &mut dyn Filler,
+        rng: &mut dyn Filler,
     ) -> Result<()> {
         let need = bytes.len() as u64 * 8;
         let cap = self.header_method.capacity_bits(cover, stego, cur);
@@ -92,8 +92,8 @@ impl<H: Hider + MethodParams> HideSession<H> {
             return Err(Error::HeaderDoesNotFit)
         }
         let mut r = bytes;
-        // The data filler: the method may take its randomness from it.
-        let mut src = PayloadSrc::new(&mut r, filler);
+        // Plain: the padding comes from `rng`, so the data keystream stays aligned.
+        let mut src = PayloadSrc::new(&mut r, rng);
         self.header_method.hide(cover, stego, cur, &mut src)?;
         if !src.is_eof()? {
             return Err(Error::HeaderDoesNotFit)

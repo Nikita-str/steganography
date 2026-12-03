@@ -4,8 +4,10 @@ pub type Seed = [u8; 32];
 /// Separates the streams of one seed by purpose (ChaCha stream id).
 pub type StreamId = u64;
 
-/// The data filler and the hider randomness (directions, ties, channel order).
-pub const FILLER_STREAM: StreamId = 0;
+/// The data segment: the whitening mask and the padding after the payload.
+pub const DATA_STREAM: StreamId = 0;
+/// The hider randomness (directions, ties, channel order, fake values).
+pub const HIDER_STREAM: StreamId = 1;
 
 /// From the thread rng (a CSPRNG seeded by the OS).
 pub fn random_seed() -> Seed {

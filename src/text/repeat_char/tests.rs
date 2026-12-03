@@ -1,6 +1,7 @@
 use rand::{Rng, RngExt};
 
 use super::*;
+use crate::keystream::{DATA_STREAM, KeystreamRegistry, random_seed};
 use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use crate::prelude::*;
 use crate::stego::{
@@ -203,7 +204,7 @@ fn test_repeat_char_params() -> Result<()> {
     Ok(())
 }
 
-/// `PlainHeader` + data over several texts, stego `dyn Write`
+/// `PlainHeader` + whitened data over several texts, stego `dyn Write`
 /// (the header and the data share `bit_freq`).
 #[test]
 fn test_repeat_char_session() -> Result<()> {
@@ -227,8 +228,11 @@ fn test_repeat_char_session() -> Result<()> {
         let mut msg = vec![0; rng.random_range(0..=cap as usize / 8)];
         rng.fill_bytes(&mut msg);
 
-        let (mut r, mut filler) = (&msg[..], StreamFiller::default());
-        let mut src = PayloadSrc::new(&mut r, &mut filler);
+        let seed = random_seed();
+        let keyed =
+            || StreamFiller::keyed(&KeystreamRegistry::DEFAULT, &seed, DATA_STREAM);
+        let (mut r, mut filler, mut ks) = (&msg[..], StreamFiller::default(), keyed());
+        let mut src = PayloadSrc::new(&mut r, &mut filler).with_whitening(&mut ks);
         let len = msg.len() as u64;
         let mut s = HideSession::new(&PlainHeader, rc, rc, MsgType::File, len)?;
         let mut stegos = vec![];
@@ -242,8 +246,8 @@ fn test_repeat_char_session() -> Result<()> {
         }
         s.finish(&mut src)?;
 
-        let mut got = vec![];
-        let mut dst = PayloadDst::new(&mut got);
+        let (mut got, mut ks) = (vec![], keyed());
+        let mut dst = PayloadDst::new(&mut got).with_whitening(&mut ks);
         let mut s = RevealSession::new(PlainHeader, rc);
         for (cover, stego) in covers.iter().zip(&stegos) {
             if s.next(&mut dst, cover.as_str(), stego.as_str())?.is_break() {

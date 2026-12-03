@@ -40,7 +40,7 @@ impl HiddenByteReader for S3HiderBytesPair<'_, '_> {
         }
         let n = max_s3.ilog2() as u8;
         if !self.digits.is_open() && !self.digits.open(n, self.src)? {
-            return Ok(self.src.filler().r64_range_excl(0..max_s3))
+            return Ok(self.src.rng().r64_range_excl(0..max_s3))
         }
         Ok(self.digits.digit(max_s3, self.src))
     }

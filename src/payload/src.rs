@@ -6,7 +6,10 @@ use super::{Filler, low_mask};
 /// so a part does not have to end on a byte boundary.
 pub struct PayloadSrc<'a> {
     r: &'a mut dyn BufRead,
-    filler: &'a mut dyn Filler,
+    /// The hider randomness; also the padding if not whitened.
+    rng: &'a mut dyn Filler,
+    /// The payload is XORed with it, the padding is `zeros ^ keystream`.
+    white: Option<&'a mut dyn Filler>,
     /// The low `rest` bits are not taken yet; the bits above them are zero.
     word: u64,
     rest: u8,
@@ -15,15 +18,23 @@ pub struct PayloadSrc<'a> {
 }
 
 impl<'a> PayloadSrc<'a> {
-    pub fn new(r: &'a mut dyn BufRead, filler: &'a mut dyn Filler) -> Self {
+    pub fn new(r: &'a mut dyn BufRead, rng: &'a mut dyn Filler) -> Self {
         Self {
             r,
-            filler,
+            rng,
+            white: None,
             word: 0,
             rest: 0,
             bytes_read: 0,
             reader_eof: false,
         }
+    }
+
+    /// The revealer needs the same keystream (`PayloadDst::with_whitening`).
+    pub fn with_whitening(mut self, keystream: &'a mut dyn Filler) -> Self {
+        debug_assert_eq!(self.bytes_read, 0);
+        self.white = Some(keystream);
+        self
     }
 
     /// Takes up to `n <= 64` payload bits.
@@ -41,14 +52,14 @@ impl<'a> PayloadSrc<'a> {
         self.take_next_word(n)
     }
 
-    /// Takes `n <= 64` bits: payload bits low, filler bits above them (after EOF).
+    /// Takes `n <= 64` bits: payload bits low, padding bits above them (after EOF).
     #[inline]
     pub fn take_or_fill(&mut self, n: u8) -> Result<u64> {
         let (bits, real) = self.take(n)?;
         if real == n {
             return Ok(bits)
         }
-        Ok(bits | (self.filler.bits(n - real) << real))
+        Ok(bits | (self.pad_bits(n - real) << real))
     }
 
     /// `take_or_fill` for one slot of `n > 0` bits: `None` if no payload bits are left.
@@ -61,23 +72,33 @@ impl<'a> PayloadSrc<'a> {
         if real == n {
             return Ok(Some(bits))
         }
-        Ok(Some(bits | (self.filler.bits(n - real) << real)))
+        Ok(Some(bits | (self.pad_bits(n - real) << real)))
     }
 
-    /// Filler bits; also the hider's randomness (directions, channel choice).
+    /// Bits for the area after the payload: `zeros ^ keystream` if whitened.
     #[inline]
-    pub fn fill_bits(&mut self, n: u8) -> u64 {
-        self.filler.bits(n)
+    pub fn pad_bits(&mut self, n: u8) -> u64 {
+        match &mut self.white {
+            Some(ks) => ks.bits(n),
+            None => self.rng.bits(n),
+        }
     }
 
-    /// Filler bytes for a known amount of randomness: one `dyn` call.
+    /// The hider randomness (directions, channel choice, fake values): never the whitening
+    /// keystream, so the revealer does not depend on the hider draws.
     #[inline]
-    pub fn fill(&mut self, buf: &mut [u8]) {
-        self.filler.fill(buf)
+    pub fn rand_bits(&mut self, n: u8) -> u64 {
+        self.rng.bits(n)
     }
 
-    pub fn filler(&mut self) -> &mut dyn Filler {
-        self.filler
+    /// `rand_bits` for a known amount of randomness: one `dyn` call.
+    #[inline]
+    pub fn rand_fill(&mut self, buf: &mut [u8]) {
+        self.rng.fill(buf)
+    }
+
+    pub fn rng(&mut self) -> &mut dyn Filler {
+        self.rng
     }
 
     /// Looks ahead: `true` if no payload bits are left.
@@ -129,11 +150,15 @@ impl<'a> PayloadSrc<'a> {
             n += k;
         }
         self.bytes_read += n as u64;
-        Ok((u64::from_le_bytes(word), n as u8 * 8))
+        let (mut word, n) = (u64::from_le_bytes(word), n as u8 * 8);
+        if let Some(ks) = &mut self.white {
+            word ^= ks.bits(n);
+        }
+        Ok((word, n))
     }
 }
 
-/// Random bits from the filler of a `PayloadSrc`: one `dyn` call per `RandPool::BYTES`.
+/// The hider randomness of a `PayloadSrc`: one `dyn` call per `RandPool::BYTES`.
 pub struct RandPool {
     buf: [u8; Self::BYTES],
     pos: usize,
@@ -170,7 +195,7 @@ impl RandPool {
     #[inline]
     fn next_word(&mut self, src: &mut PayloadSrc) {
         if self.pos == Self::BYTES {
-            src.fill(&mut self.buf);
+            src.rand_fill(&mut self.buf);
             self.pos = 0;
         }
         let word = self.buf[self.pos..self.pos + 8].try_into().unwrap();

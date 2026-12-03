@@ -1,11 +1,13 @@
 use super::low_mask;
 use crate::keystream::{
-    FILLER_STREAM, Keystream, KeystreamKind, KeystreamRegistry, Seed, random_seed,
+    HIDER_STREAM, Keystream, KeystreamKind, KeystreamRegistry, Seed, StreamId,
+    random_seed,
 };
 
-/// Source of bits for the cover area without payload.
+/// Source of bits: the padding, the whitening keystream or the hider randomness.
 pub trait Filler {
-    /// `n <= 64`; the bits above `n` are zero.
+    /// `n <= 64`; the bits above `n` are zero. The calls form one continuous bit stream
+    /// (whitening relies on it); `fill` may skip the bits buffered by `bits`.
     fn bits(&mut self, n: u8) -> u64;
 
     /// One call for a known amount of filler bits; override if the source fills faster.
@@ -46,14 +48,14 @@ impl<K: Keystream> StreamFiller<K> {
     }
 }
 impl StreamFiller<Box<dyn Keystream>> {
-    /// Unkeyed: a random seed, nothing to share with the revealer.
+    /// Unkeyed: a random seed, nothing to share with the revealer (the hider randomness).
     pub fn os_seeded(kind: &KeystreamKind) -> Self {
-        Self::keyed(kind, &random_seed())
+        Self::keyed(kind, &random_seed(), HIDER_STREAM)
     }
 
-    /// `seed` from a `Kdf`, so the revealer can repeat the stream.
-    pub fn keyed(kind: &KeystreamKind, seed: &Seed) -> Self {
-        Self::new(kind.stream(seed, FILLER_STREAM))
+    /// `seed` from a `Kdf`, so the revealer can repeat the stream (e.g. `DATA_STREAM`).
+    pub fn keyed(kind: &KeystreamKind, seed: &Seed, stream: StreamId) -> Self {
+        Self::new(kind.stream(seed, stream))
     }
 }
 impl Default for StreamFiller<Box<dyn Keystream>> {

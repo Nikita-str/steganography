@@ -1,4 +1,5 @@
 use super::{CsvSepInfo, S3Csv};
+use crate::keystream::{DATA_STREAM, KeystreamRegistry, random_seed};
 use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use crate::stego::{HideSession, PlainHeader, RevealSession};
 use crate::text::price::{FracVariation, PricePostfixInfo};
@@ -505,7 +506,8 @@ fn test_csv_reveal_invalid_text() {
     assert!(csv_reveal(&csv, "").unwrap().is_empty());
 }
 
-/// `HideSession` / `RevealSession` + `PlainHeader`: the exact length, segments inside a record.
+/// `HideSession` / `RevealSession` + `PlainHeader`: the exact length, segments inside a record;
+/// whitened data (the last digit of a chunk takes the hider randomness).
 #[test]
 fn test_csv_session() {
     let mut rng = rng();
@@ -519,9 +521,12 @@ fn test_csv_session() {
     for n in [0, 1, 5, 16, 17, 100, 1000] {
         for csv in sigs().map(|types| make_csv(types, &STD_SEP)) {
             let data: Vec<u8> = (0..n).map(|_| rng.r8()).collect();
-            let mut filler = StreamFiller::default();
+            let seed = random_seed();
+            let keyed =
+                || StreamFiller::keyed(&KeystreamRegistry::DEFAULT, &seed, DATA_STREAM);
+            let (mut filler, mut ks) = (StreamFiller::default(), keyed());
             let mut r = &data[..];
-            let mut src = PayloadSrc::new(&mut r, &mut filler);
+            let mut src = PayloadSrc::new(&mut r, &mut filler).with_whitening(&mut ks);
             let mut out = WriterFmt::new(String::new());
             let mut hs =
                 HideSession::new(&PlainHeader, &csv, &csv, MsgType::File, n as u64)
@@ -530,8 +535,8 @@ fn test_csv_session() {
             hs.finish(&mut src).unwrap();
             let text = out.take_inner();
 
-            let mut got = vec![];
-            let mut dst = PayloadDst::new(&mut got);
+            let (mut got, mut ks) = (vec![], keyed());
+            let mut dst = PayloadDst::new(&mut got).with_whitening(&mut ks);
             let mut rs = RevealSession::new(PlainHeader, &csv);
             assert!(rs.next(&mut dst, &(), &text).unwrap().is_break());
             assert_eq!(rs.finish(dst).unwrap(), MsgType::File);
