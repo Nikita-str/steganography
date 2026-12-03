@@ -1,4 +1,4 @@
-use rand::RngCore;
+use rand::Rng;
 
 use super::low_mask;
 
@@ -39,12 +39,12 @@ pub struct RngFiller<R> {
     word: u64,
     rest: u8,
 }
-impl<R: RngCore> RngFiller<R> {
+impl<R: Rng> RngFiller<R> {
     pub fn new(rng: R) -> Self {
         Self { rng, word: 0, rest: 0 }
     }
 }
-impl<R: RngCore> Filler for RngFiller<R> {
+impl<R: Rng> Filler for RngFiller<R> {
     #[inline]
     fn bits(&mut self, n: u8) -> u64 {
         debug_assert!(n <= 64);

@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use image::{Rgb, RgbImage};
-use rand::RngCore;
+use rand::Rng;
 use steganography::payload::{Filler, PayloadDst, PayloadSrc, RngFiller, ZeroFiller};
 use steganography::png::ImgPaths;
 use steganography::png::algo::{

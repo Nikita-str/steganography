@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use image::{Rgb, RgbImage};
-use rand::{Rng, RngCore};
+use rand::{Rng, RngExt};
 
 use super::*;
 use crate::payload::{PayloadDst, PayloadSrc, RngFiller};

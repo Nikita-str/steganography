@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn test_unique_set_write_read_random() {
-        use rand::Rng;
+        use rand::RngExt;
         let mut rng = rand::rng();
         for _ in 0..60 {
             let words = &DINOS[..rng.random_range(2..=DINOS.len())];

@@ -310,7 +310,7 @@ impl<R: std::io::Read + ?Sized> S3Reader<StrReadWraper<R>> for S3TimeRW {
 #[cfg(test)]
 mod tests {
     use crate::text::str_writer::WriterFmt;
-    use rand::{RngCore, rng};
+    use rand::{Rng, rng};
 
     use super::*;
 

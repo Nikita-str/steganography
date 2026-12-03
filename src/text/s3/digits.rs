@@ -96,7 +96,7 @@ impl S3DigitDst {
 mod tests {
     use super::*;
     use crate::payload::{PayloadDst, RngFiller};
-    use rand::Rng;
+    use rand::RngExt;
 
     /// Digits of `chunks` (the bits and the radices of each one) → bits.
     fn roundtrip(data: &[u8], chunks: &[(u8, &[u64])]) {

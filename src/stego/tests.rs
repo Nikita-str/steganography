@@ -1,6 +1,6 @@
 use std::ops::ControlFlow;
 
-use rand::{Rng, RngCore};
+use rand::{Rng, RngExt};
 
 use super::*;
 use crate::payload::{Filler, PayloadDst, PayloadSrc, ZeroFiller};
@@ -144,7 +144,7 @@ fn reveal_all(carriers: &[Vec<u8>]) -> Result<(Vec<u8>, MsgType)> {
     Ok((out, ty))
 }
 
-fn rand_bytes(rng: &mut impl RngCore, n: usize) -> Vec<u8> {
+fn rand_bytes(rng: &mut impl Rng, n: usize) -> Vec<u8> {
     let mut v = vec![0; n];
     rng.fill_bytes(&mut v);
     v

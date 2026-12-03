@@ -52,6 +52,12 @@ pub enum Error {
     InvalidAvgSumParams { bits: u8, chunk_size: u8 },
     #[error("Invalid S3 schema: {0}")]
     InvalidS3Schema(&'static str),
+    #[error("Unknown keystream id {0}")]
+    UnknownKeystreamId(u8),
+    #[error("Unknown keystream name `{0}`")]
+    UnknownKeystreamName(String),
+    #[error("Keystream id {id} or name `{name}` is already registered")]
+    KeystreamTaken { id: u8, name: &'static str },
     /// Can be useful for lib user errors
     #[error("{0}")]
     Other(String),

@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn test_pull_roundtrip() {
-        use rand::Rng;
+        use rand::RngExt;
         let mut rng = rand::rng();
         for _ in 0..300 {
             let data: Vec<u8> =

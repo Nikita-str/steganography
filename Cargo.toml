@@ -13,7 +13,8 @@ new_without_default = "allow"
 image = "0.25.6"
 thiserror = "2.0.12"
 clap = { version = "4.5.36", features = ["derive"] }
-rand = "0.9.1"
+rand = "0.10.4"
+chacha20 = { version = "0.10.2", default-features = false, features = ["rng"] }
 bitvec = "1.1.1"
 
 [profile.release]

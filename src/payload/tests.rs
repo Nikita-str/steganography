@@ -1,7 +1,7 @@
 use std::io::{BufRead, Read};
 use std::ops::ControlFlow;
 
-use rand::{Rng, RngCore};
+use rand::{Rng, RngExt};
 
 use super::*;
 
@@ -34,7 +34,7 @@ impl Filler for OnesFiller {
     }
 }
 
-fn rand_bytes(rng: &mut impl RngCore, n: usize) -> Vec<u8> {
+fn rand_bytes(rng: &mut impl Rng, n: usize) -> Vec<u8> {
     let mut v = vec![0; n];
     rng.fill_bytes(&mut v);
     v
