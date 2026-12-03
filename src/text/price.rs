@@ -106,12 +106,17 @@ impl S3WriterInfo for S3IntPriceWriter {
     }
 }
 
-impl<W: WriteExt, Rng: RngMinimal> S3WriterRand<W, Rng> for S3IntPriceWriter {
+impl<W: WriteExt> S3WriterRand<W> for S3IntPriceWriter {
     type Error = std::io::Error;
 
     /// # Panics
     /// * if `self.s3_once() <= x`
-    fn write(&mut self, x: u64, w: &mut W, rng: &mut Rng) -> Result<(), Self::Error> {
+    fn write(
+        &mut self,
+        x: u64,
+        w: &mut W,
+        rng: &mut dyn RngMinimal,
+    ) -> Result<(), Self::Error> {
         debug_assert!(x < self.s3_once());
 
         let mut prefix = rng.r8_range(0..=self.prefix_range);
@@ -160,7 +165,7 @@ impl S3WriterInfo for S3IntPriceReader {
     }
 }
 
-impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for S3IntPriceReader {
+impl<R: std::io::Read + ?Sized> S3Reader<StrReadWraper<R>> for S3IntPriceReader {
     type Error = std::io::Error;
 
     fn read(&mut self, r: &mut StrReadWraper<R>) -> Result<u64, Self::Error> {
@@ -279,12 +284,17 @@ impl S3WriterInfo for S3FloatPriceWriter {
     }
 }
 
-impl<W: WriteExt, Rng: RngMinimal> S3WriterRand<W, Rng> for S3FloatPriceWriter {
+impl<W: WriteExt> S3WriterRand<W> for S3FloatPriceWriter {
     type Error = std::io::Error;
 
     /// # Panics
     /// * if `self.s3_once() <= x`
-    fn write(&mut self, x: u64, w: &mut W, rng: &mut Rng) -> Result<(), Self::Error> {
+    fn write(
+        &mut self,
+        x: u64,
+        w: &mut W,
+        rng: &mut dyn RngMinimal,
+    ) -> Result<(), Self::Error> {
         debug_assert!(x < self.s3_once());
 
         let float_var = self.frac_variation.s3_once();
@@ -319,7 +329,7 @@ impl S3WriterInfo for S3FloatPriceReader {
     }
 }
 
-impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for S3FloatPriceReader {
+impl<R: std::io::Read + ?Sized> S3Reader<StrReadWraper<R>> for S3FloatPriceReader {
     type Error = std::io::Error;
 
     /// # Panics

@@ -13,22 +13,11 @@ pub use str_read_wraper::StrReadWraper;
 
 pub type Result<T> = std::io::Result<T>;
 
+/// Hide side of the pull mode (a field takes digits one by one).
 pub trait HiddenByteReader {
-    fn is_eof(&self) -> bool;
+    /// No payload is left.
+    fn is_eof(&mut self) -> std::io::Result<bool>;
 
-    /// Can return some zeros on the end of `u64` on EOF
-    ///
-    /// `max_s3` is escluded
+    /// The next digit `< max_s3`; random after EOF.
     fn get_s3_bytes(&mut self, max_s3: u64) -> std::io::Result<u64>;
-
-    /// Should preventing returning of zeros on the EOF
-    ///
-    /// `max_s3` is escluded
-    fn get_s3_bytes_rng_padding<Rng>(
-        &mut self,
-        max_s3: u64,
-        rng: &mut Rng,
-    ) -> std::io::Result<u64>
-    where
-        Rng: crate::text::s3::RngMinimal;
 }

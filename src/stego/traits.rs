@@ -64,6 +64,55 @@ pub trait Revealer {
     ) -> Result<ControlFlow<()>>;
 }
 
+impl<H: Hider + ?Sized> Hider for &H {
+    type Cover = H::Cover;
+    type Stego = H::Stego;
+
+    fn capacity_bits(
+        &self,
+        cover: &Self::Cover,
+        stego: &Self::Stego,
+        cur: &Cursor,
+    ) -> Option<u64> {
+        (**self).capacity_bits(cover, stego, cur)
+    }
+
+    fn hide(
+        &self,
+        cover: &Self::Cover,
+        stego: &mut Self::Stego,
+        cur: &mut Cursor,
+        src: &mut PayloadSrc,
+    ) -> Result<HideReport> {
+        (**self).hide(cover, stego, cur, src)
+    }
+
+    fn fill_rest(
+        &self,
+        cover: &Self::Cover,
+        stego: &mut Self::Stego,
+        cur: &mut Cursor,
+        src: &mut PayloadSrc,
+    ) -> Result<()> {
+        (**self).fill_rest(cover, stego, cur, src)
+    }
+}
+
+impl<R: Revealer + ?Sized> Revealer for &R {
+    type Cover = R::Cover;
+    type Stego = R::Stego;
+
+    fn reveal(
+        &self,
+        cover: &Self::Cover,
+        stego: &Self::Stego,
+        cur: &mut Cursor,
+        dst: &mut PayloadDst,
+    ) -> Result<ControlFlow<()>> {
+        (**self).reveal(cover, stego, cur, dst)
+    }
+}
+
 pub const METHOD_PARAMS_LEN: usize = 7;
 pub type ParamBytes = [u8; METHOD_PARAMS_LEN];
 
@@ -71,6 +120,12 @@ pub type ParamBytes = [u8; METHOD_PARAMS_LEN];
 pub trait MethodParams: Sized {
     fn to_params(&self) -> ParamBytes;
     fn from_params(params: &ParamBytes) -> Result<Self>;
+
+    /// The data method from the header params; `self` is the header method, so a method with
+    /// params outside the header (the S3 schema) takes them from it.
+    fn with_params(&self, params: &ParamBytes) -> Result<Self> {
+        Self::from_params(params)
+    }
 
     /// Segments in one carrier need the same slot unit (e.g. LessSign: channel vs gray pixel).
     fn same_slot_unit(&self, _other: &Self) -> bool {

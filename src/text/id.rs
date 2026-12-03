@@ -37,10 +37,15 @@ impl S3WriterInfo for IdWriter {
     }
 }
 
-impl<W: WriteExt, Rng: RngMinimal> S3WriterRand<W, Rng> for IdWriter {
+impl<W: WriteExt> S3WriterRand<W> for IdWriter {
     type Error = std::io::Error;
 
-    fn write(&mut self, x: u64, w: &mut W, rng: &mut Rng) -> Result<(), Self::Error> {
+    fn write(
+        &mut self,
+        x: u64,
+        w: &mut W,
+        rng: &mut dyn RngMinimal,
+    ) -> Result<(), Self::Error> {
         self.prefix_wr.write(self.prefix, w)?;
         self.inc_prefix_u8(rng.r8_range(0..=2) + 1);
         self.hide_wr.write(x, w)?;
@@ -74,7 +79,7 @@ impl S3WriterInfo for IdReader {
     }
 }
 
-impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for IdReader {
+impl<R: std::io::Read + ?Sized> S3Reader<StrReadWraper<R>> for IdReader {
     type Error = std::io::Error;
 
     fn read(&mut self, r: &mut StrReadWraper<R>) -> Result<u64, Self::Error> {

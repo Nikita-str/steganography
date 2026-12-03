@@ -1,12 +1,13 @@
 use super::{PeakableReadExt, Result};
 
-pub struct ReadWraper<R> {
-    r: R,
+/// `R` is the last field, so `&mut ReadWraper<R>` coerces to `&mut ReadWraper<dyn Read>`.
+pub struct ReadWraper<R: ?Sized> {
     buf: Vec<u8>,
     i_start: usize,
     i_end: usize,
     is_buf_empty: bool,
     is_r_eof: bool,
+    r: R,
 }
 impl<R> ReadWraper<R> {
     const KB: usize = 1024;
@@ -18,15 +19,17 @@ impl<R> ReadWraper<R> {
 
     pub fn with_capacity(r: R, capacity: usize) -> Self {
         Self {
-            r,
             buf: vec![0; capacity],
             i_start: 0,
             i_end: 0,
             is_buf_empty: true,
             is_r_eof: false,
+            r,
         }
     }
+}
 
+impl<R: ?Sized> ReadWraper<R> {
     #[inline(always)]
     pub fn is_eof(&mut self) -> bool {
         self.is_buf_empty && self.is_r_eof
@@ -54,7 +57,7 @@ impl<R> ReadWraper<R> {
     }
 }
 
-impl<R: std::io::Read> ReadWraper<R> {
+impl<R: std::io::Read + ?Sized> ReadWraper<R> {
     /// Moves the data to the start of the ring buffer and grows it up to `capacity`.
     fn grow(&mut self, capacity: usize) {
         let len = self.buf_len();
@@ -170,7 +173,7 @@ impl<R: std::io::Read> ReadWraper<R> {
     }
 }
 
-impl<R: std::io::Read> PeakableReadExt for ReadWraper<R> {
+impl<R: std::io::Read + ?Sized> PeakableReadExt for ReadWraper<R> {
     /// Unlike inherent [`ReadWraper::is_eof`], it tries to fill the empty buffer first,
     /// so the result is exact.
     fn is_eof(&mut self) -> Result<bool> {
@@ -209,7 +212,7 @@ impl<R: std::io::Read> PeakableReadExt for ReadWraper<R> {
     }
 }
 
-impl<R: std::io::Read> std::io::Read for ReadWraper<R> {
+impl<R: std::io::Read + ?Sized> std::io::Read for ReadWraper<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let mut readed = 0;
 

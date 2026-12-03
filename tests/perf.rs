@@ -18,11 +18,9 @@ use steganography::png::algo::{
 use steganography::stego::{
     HideSession, Hider, MethodParams, PlainHeader, RevealSession, Revealer,
 };
-use steganography::text::csv::{CsvReader, CsvWriter};
+use steganography::text::csv::{CsvSepInfo, S3Csv};
 use steganography::text::price::{FracVariation, PricePostfixInfo};
-use steganography::text::s3::{S3Full, S3FullReader};
-use steganography::text::s3_rw_ty::{S3CtorsRW, S3Signature, S3Type};
-use steganography::text::str_reader::StrReadWraper;
+use steganography::text::s3_rw_ty::{S3CtorsRW, S3Type};
 use steganography::text::str_writer::WriterFmt;
 use steganography::text::time::TimeFormat;
 use steganography::text::{RepeatChar, RepeatConstTypo};
@@ -326,9 +324,6 @@ fn perf_png_mem() {
     report.save();
 }
 
-type PerfCtors =
-    S3CtorsRW<std::io::Cursor<Vec<u8>>, WriterFmt<String>, rand::rngs::ThreadRng>;
-
 /// S3 csv in memory: data → text → data.
 #[test]
 #[ignore]
@@ -336,26 +331,22 @@ fn perf_s3_csv() {
     let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut report = Report::new("s3_csv");
     let data = rand_bytes(1 << 20);
-    let ctors = PerfCtors::new();
 
-    let mut sig = S3Signature::new();
-    sig.add_s3_type(S3Type::new_id(21, 2, 1));
-    sig.add_s3_type(S3Type::new_price_float(
+    let mut csv = S3Csv::new(S3CtorsRW::new(), CsvSepInfo::new_std()).unwrap();
+    let price = S3Type::new_price_float(
         2,
         3,
         PricePostfixInfo::new_empty(),
         FracVariation::HighNum,
-    ));
-    sig.add_s3_type(S3Type::new_time(TimeFormat::HMS));
+    );
+    csv.add_column("col", S3Type::new_id(21, 2, 1)).unwrap();
+    csv.add_column("col", price).unwrap();
+    csv.add_column("col", S3Type::new_time(TimeFormat::HMS)).unwrap();
 
-    let mut rng = rand::rng();
+    let mut filler = RngFiller::new(rand::rng());
     let text = report.measure("csv hide (id, price, time)", data.len(), 3, || {
-        let mut csv = CsvWriter::new_std();
-        sig.iter_writers(&ctors).for_each(|ty| csv.add_column_str("col", ty));
         let mut out = WriterFmt::new(String::with_capacity(data.len() * 4));
-        let mut read = &data[..];
-        let mut s3full = S3Full::new(&mut read, &mut out, &mut rng).unwrap();
-        csv.write_all(&mut s3full).unwrap();
+        csv.hide_all(&mut &data[..], &mut out, &mut filler).unwrap();
         out.take_inner()
     });
     report.note(&format!(
@@ -365,13 +356,8 @@ fn perf_s3_csv() {
     ));
 
     let got = report.measure("csv reveal (id, price, time)", data.len(), 3, || {
-        let mut csv = CsvReader::new_std();
-        sig.iter_readers(&ctors).for_each(|ty| csv.add_column(ty));
-        let mut r =
-            StrReadWraper::new_std(std::io::Cursor::new(text.as_bytes().to_vec()));
         let mut w = Vec::with_capacity(data.len() + 64);
-        let mut s3full = S3FullReader::new(&mut r, &mut w);
-        csv.read_all(&mut s3full).unwrap();
+        csv.reveal_all(&mut text.as_bytes(), &mut w).unwrap();
         w
     });
     assert!(

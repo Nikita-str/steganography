@@ -102,7 +102,7 @@ impl S3WriterInfo for S3NumsReader {
     }
 }
 
-impl<R: PeakableReadExt> S3Reader<R> for S3NumsReader {
+impl<R: PeakableReadExt + ?Sized> S3Reader<R> for S3NumsReader {
     type Error = std::io::Error;
 
     fn read(&mut self, r: &mut R) -> Result<u64, Self::Error> {
@@ -142,7 +142,7 @@ impl<R: PeakableReadExt> S3Reader<R> for S3NumsReader {
     }
 }
 
-impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for S3NumsReader {
+impl<R: std::io::Read + ?Sized> S3Reader<StrReadWraper<R>> for S3NumsReader {
     type Error = std::io::Error;
 
     fn read(&mut self, r: &mut StrReadWraper<R>) -> Result<u64, Self::Error> {

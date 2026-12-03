@@ -1,8 +1,9 @@
 use super::{PeakableReadExt, ReadWraper, Result};
 
-pub struct StrReadWraper<R> {
-    r_wrap: ReadWraper<R>,
+/// `R` is the last field, so `&mut StrReadWraper<R>` coerces to `&mut StrReadWraper<dyn Read>`.
+pub struct StrReadWraper<R: ?Sized> {
     str_buf: String,
+    r_wrap: ReadWraper<R>,
 }
 impl<R: std::io::Read> StrReadWraper<R> {
     pub fn new_std(r: R) -> Self {
@@ -19,6 +20,15 @@ impl<R: std::io::Read> StrReadWraper<R> {
         }
     }
 
+    /// # Panics
+    /// * if `!self.str_buf_is_empty()` (you will lose data)
+    pub fn into_wrap(mut self) -> ReadWraper<R> {
+        self.str_buf_empty_test(false);
+        self.r_wrap
+    }
+}
+
+impl<R: std::io::Read + ?Sized> StrReadWraper<R> {
     #[inline(always)]
     pub fn str_buf_is_empty(&self) -> bool {
         self.str_buf.is_empty()
@@ -31,13 +41,6 @@ impl<R: std::io::Read> StrReadWraper<R> {
         } else if !self.str_buf_is_empty() {
             self.str_buf.clear();
         }
-    }
-
-    /// # Panics
-    /// * if `!self.str_buf_is_empty()` (you will lose data)
-    pub fn into_wrap(mut self) -> ReadWraper<R> {
-        self.str_buf_empty_test(false);
-        self.r_wrap
     }
 
     pub fn wrap_mut(&mut self) -> &mut ReadWraper<R> {

@@ -12,12 +12,8 @@ impl CsvHeaderWriter {
         Self { names: Vec::with_capacity(8) }
     }
 
-    pub fn add_name_str(&mut self, str: &'static str) {
-        self.names.push(Cow::Borrowed(str));
-    }
-
-    pub fn add_name_string(&mut self, str: String) {
-        self.names.push(Cow::Owned(str));
+    pub fn add_name(&mut self, name: impl Into<Cow<'static, str>>) {
+        self.names.push(name.into());
     }
 
     pub fn write_header<W: WriteExt + ?Sized>(

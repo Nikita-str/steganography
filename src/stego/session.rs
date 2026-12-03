@@ -136,7 +136,7 @@ impl<Hd: Header, R: Revealer + MethodParams> RevealSession<Hd, R> {
                 let header = self.reveal_header(cover, stego, &mut cur)?;
                 let len_bits = len_bits(header.len)?;
                 dst.set_limit(len_bits);
-                let method = R::from_params(&header.params)?;
+                let method = self.header_method.with_params(&header.params)?;
                 if !method.same_slot_unit(&self.header_method) {
                     return Err(Error::SlotUnitMismatch)
                 }

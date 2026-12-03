@@ -66,7 +66,7 @@ impl TxtUniqueSetWriter {
         }
     }
 
-    fn rand_size_of_set<Rng: RngMinimal>(&self, rng: &mut Rng) -> u64 {
+    fn rand_size_of_set(&self, rng: &mut dyn RngMinimal) -> u64 {
         let max_n = self.inner.s3_once();
 
         let mut get_x = || rng.r64_range_excl(0..(max_n - 1)) + 1;
@@ -92,11 +92,11 @@ impl TxtUniqueSetWriter {
             })
     }
 
-    pub fn write_fixed_n<W: WriteExt, Rng: RngMinimal>(
+    pub fn write_fixed_n<W: WriteExt>(
         &mut self,
         reader: &mut impl HiddenByteReader,
         writer: &mut W,
-        rng: &mut Rng,
+        rng: &mut dyn RngMinimal,
         n: u64,
     ) -> std::io::Result<()> {
         self.used_set.fill(false);
@@ -105,7 +105,7 @@ impl TxtUniqueSetWriter {
         let mut ind = 0;
         while ind < n {
             let max_s3 = self.inner.s3_once() - ind;
-            let write_value = reader.get_s3_bytes_rng_padding(max_s3, rng)?;
+            let write_value = reader.get_s3_bytes(max_s3)?;
             let write_value = self.nth_unused(write_value)?;
             self.inner.write(write_value, writer, rng)?;
             self.used_set.set(write_value as usize, true);
@@ -120,11 +120,11 @@ impl TxtUniqueSetWriter {
         Ok(())
     }
 
-    pub fn write_rand<W: WriteExt, Rng: RngMinimal>(
+    pub fn write_rand<W: WriteExt>(
         &mut self,
         reader: &mut impl HiddenByteReader,
         writer: &mut W,
-        rng: &mut Rng,
+        rng: &mut dyn RngMinimal,
     ) -> std::io::Result<()> {
         let n = self.rand_size_of_set(rng);
         self.write_fixed_n(reader, writer, rng, n)
@@ -157,7 +157,7 @@ impl TxtUniqueSetReader {
         Ok(value - self.used_set[..value as usize].count_ones() as u64)
     }
 
-    pub fn read<R: std::io::Read>(
+    pub fn read<R: std::io::Read + ?Sized>(
         &mut self,
         reader: &mut StrReadWraper<R>,
         writer: &mut impl HiddenByteWriter,
@@ -205,9 +205,8 @@ impl TxtUniqueSetReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::s3::{
-        S3BitReader, S3BitWriter, S3HiderBytesPair, S3RevealerBytesPair,
-    };
+    use crate::payload::{PayloadDst, PayloadSrc, RngFiller};
+    use crate::text::s3::{S3HiderBytesPair, S3RevealerBytesPair};
     use crate::text::txt_enum::IsValidCharEng;
 
     #[test]
@@ -234,9 +233,9 @@ mod tests {
         // let bytes = vec![11u8];
         // let bytes = vec![173u8, 23u8, 74u8, 28u8, 209u8, 130u8, 42u8, 45u8];
         let mut bytes = &bytes[..];
-        let bytes_ref = &mut bytes;
-        let mut bit_r = S3BitReader::new(bytes_ref, &mut rng).unwrap();
-        let mut hider_r = S3HiderBytesPair { bit_r: &mut bit_r, r: bytes_ref };
+        let mut filler = RngFiller::new(rand::rng());
+        let mut src = PayloadSrc::new(&mut bytes, &mut filler);
+        let mut hider_r = S3HiderBytesPair::new(&mut src);
 
         let mut set_w = set.seal_w();
         let mut output = Vec::with_capacity(1024);
@@ -267,15 +266,15 @@ mod tests {
             set
         };
 
-        let mut src = data;
-        let src_ref = &mut src;
-        let mut bit_r = S3BitReader::new(src_ref, &mut rng).unwrap();
-        let mut hider_r = S3HiderBytesPair { bit_r: &mut bit_r, r: src_ref };
+        let mut r = data;
+        let mut filler = RngFiller::new(rand::rng());
+        let mut src = PayloadSrc::new(&mut r, &mut filler);
+        let mut hider_r = S3HiderBytesPair::new(&mut src);
 
         let mut set_w = new_set().seal_w();
         let mut text = Vec::new();
         let mut sets = 0;
-        while !hider_r.is_eof() {
+        while !hider_r.is_eof().unwrap() {
             assert!(sets < 10_000, "hider does not reach EOF");
             match fixed_n {
                 Some(n) => set_w.write_fixed_n(&mut hider_r, &mut text, &mut rng, n),
@@ -289,14 +288,14 @@ mod tests {
         let eng = IsValidChar::Eng(IsValidCharEng::new_any());
         let mut set_r = new_set().seal_r(eng, None);
         let mut str_r = StrReadWraper::new_std(&text[..]);
-        let mut bit_w = S3BitWriter::new();
         let mut revealed = Vec::new();
-        let mut reveal_w = S3RevealerBytesPair { bit_w: &mut bit_w, w: &mut revealed };
+        let mut dst = PayloadDst::new(&mut revealed);
+        let mut reveal_w = S3RevealerBytesPair::new(&mut dst);
         for _ in 0..sets {
             set_r.read(&mut str_r, &mut reveal_w).unwrap();
             str_r.wrap_mut().read_char_expect('\n', false).unwrap();
         }
-        reveal_w.finish().unwrap();
+        dst.finish().unwrap();
 
         let text = String::from_utf8(text).unwrap();
         assert!(revealed.len() >= data.len(), "too short: {revealed:?}\n{text}");
@@ -356,19 +355,11 @@ mod tests {
 
     struct ConstReader(u64);
     impl HiddenByteReader for ConstReader {
-        fn is_eof(&self) -> bool {
-            false
+        fn is_eof(&mut self) -> std::io::Result<bool> {
+            Ok(false)
         }
 
         fn get_s3_bytes(&mut self, _: u64) -> std::io::Result<u64> {
-            Ok(self.0)
-        }
-
-        fn get_s3_bytes_rng_padding<Rng: RngMinimal>(
-            &mut self,
-            _: u64,
-            _: &mut Rng,
-        ) -> std::io::Result<u64> {
             Ok(self.0)
         }
     }

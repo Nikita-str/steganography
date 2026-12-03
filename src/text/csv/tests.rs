@@ -1,154 +1,26 @@
-use super::{CsvReader, CsvWriter};
+use super::{CsvSepInfo, S3Csv};
+use crate::payload::{PayloadDst, PayloadSrc, RngFiller};
+use crate::stego::{HideSession, PlainHeader, RevealSession};
 use crate::text::price::{FracVariation, PricePostfixInfo};
-use crate::text::s3::{RngMinimal, S3Full, S3FullReader, S3WriterInfo};
-use crate::text::s3_rw_ty::{S3CtorsRW, S3Signature, S3Type};
+use crate::text::s3::{RngMinimal, S3Reader, S3WriterInfo, S3WriterRand};
+use crate::text::s3_rw_ty::{
+    S3CtorRW, S3CtorsRW, S3DynReader, S3DynWriter, S3Text, S3Type,
+};
 use crate::text::str_reader::StrReadWraper;
-use crate::text::str_writer::WriterFmt;
+use crate::text::str_writer::{WriteExt, WriterFmt};
 use crate::text::time::TimeFormat;
 use crate::text::txt_enum::{IsValidChar, IsValidCharEng, TxtVariation};
-use image::EncodableLayout;
+use crate::{Error, MsgType};
 use rand::rng;
 
-#[allow(unused)]
-struct Rng1;
-impl RngMinimal for Rng1 {
-    fn r8(&mut self) -> u8 {
-        0xFF
-    }
-
-    fn r32(&mut self) -> u32 {
-        0xFFFF_FFFF
-    }
-
-    fn r64(&mut self) -> u64 {
-        0xFFFF_FFFF_FFFF_FFFF
-    }
-
-    fn r8_range(&mut self, range: std::ops::RangeInclusive<u8>) -> u8 {
-        *range.end()
-    }
-
-    fn r64_range_excl(&mut self, range: std::ops::Range<u64>) -> u64 {
-        range.end - 1
-    }
-}
-
-#[test]
-fn test_csv() {
-    let mut rng = rng();
-    let mut str = String::with_capacity(1000);
-
-    let mut tests = vec![
-        "Давай".to_string().into_bytes(),
-        vec![0b1111_1111; 42],
-        vec![0b1111_1101; 42],
-        vec![0b1010_0101; 42],
-        "Давай проверим этот текст, что ли?".to_string().into_bytes(),
-    ];
-
-    for len in [3, 17, 25, 67, 129, 255, 997, 1023, 9999, 1024 * 25] {
-        let mut v = Vec::with_capacity(len);
-        (0..len).for_each(|_| v.push(rng.r8()));
-        tests.push(v);
-    }
-
-    let mut sigs = vec![];
-    let mut sig1 = S3Signature::new();
-    sig1.add_s3_type(S3Type::new_id(21, 2, 1));
-    sig1.add_s3_type(S3Type::new_price_float(
-        2,
-        3,
-        PricePostfixInfo::new_empty(),
-        FracVariation::HighNum,
-    ));
-    sig1.add_s3_type(S3Type::new_time(TimeFormat::HMS));
-    let columns: &[_] = &["prod_id", "price", "time"];
-    sigs.push((sig1, columns));
-
-    let mut sig2 = S3Signature::new();
-    sig2.add_s3_type(S3Type::new_id(1, 1, 0));
-    sig2.add_s3_type(S3Type::new_time(TimeFormat::HMS));
-    let columns: &[_] = &["prod_id", "time"];
-    sigs.push((sig2, columns));
-
-    let mut sig3 = S3Signature::new();
-    sig3.add_s3_type(S3Type::new_id(13, 2, 1));
-    sig3.add_s3_type(S3Type::new_time(TimeFormat::HMSMill));
-    sig3.add_s3_type(S3Type::new_time(TimeFormat::HMSMill));
-    sig3.add_s3_type(S3Type::new_price_int(3, 2, PricePostfixInfo::new_0(1)));
-    sig3.add_s3_type(S3Type::new_int_num(3, false));
-    let columns: &[_] = &["user_id", "time_a", "time_b", "value", "amount"];
-    sigs.push((sig3, columns));
-
-    let mut sig4 = S3Signature::new();
-    sig4.add_s3_type(S3Type::new_dyn_txt_variation(1, None));
-    sig4.add_s3_type(S3Type::new_dyn_txt_variation(0, None));
-    let columns: &[_] = &["lvl", "type"];
-    sigs.push((sig4, columns));
-
-    let mut txt_variation_log = TxtVariation::new(4);
-    txt_variation_log.add_str_iter(["ERROR", "WARN", "INFO", "DEBUG"]);
-
-    let mut txt_variation_lvl = TxtVariation::new(4);
-    txt_variation_lvl.add_str_iter(["A", "B", "C", "D"]);
-
-    for test in &tests {
-        for (sig, columns) in &sigs {
-            let mut read = test.as_bytes();
-
-            str.clear();
-            let mut str_w = WriterFmt::new(str);
-
-            let mut s3_dyn_ctors = S3CtorsRW::new();
-            s3_dyn_ctors.add_txt_var(
-                0,
-                txt_variation_log.clone(),
-                IsValidChar::Eng(IsValidCharEng::new_any()),
-            );
-            s3_dyn_ctors.add_txt_var(
-                1,
-                txt_variation_lvl.clone(),
-                IsValidChar::Eng(IsValidCharEng::new_any()),
-            );
-
-            let mut csv = CsvWriter::new_std();
-            columns.iter().zip(sig.iter_writers(&s3_dyn_ctors)).for_each(
-                |(column, ty)| {
-                    csv.add_column_str(column, ty);
-                },
-            );
-
-            // let mut rng = Rng1;
-            let mut s3full = S3Full::new(&mut read, &mut str_w, &mut rng).unwrap();
-
-            csv.write_all(&mut s3full).unwrap();
-
-            let mut csv_r = CsvReader::new_std();
-            sig.iter_readers(&s3_dyn_ctors).for_each(|ty| {
-                csv_r.add_column(ty);
-            });
-
-            let mut r = StrReadWraper::new_std(str_w.as_bytes());
-            let mut w = Vec::with_capacity(1024);
-            let mut s3full = S3FullReader::new(&mut r, &mut w);
-            csv_r.read_all(&mut s3full).unwrap();
-            assert_eq!(test, &w[..test.len()]);
-            assert!(w.len() <= test.len() + 16);
-
-            drop(csv_r);
-            drop(s3_dyn_ctors);
-            str = str_w.take_inner();
-            // if test.len() < 20 { println!("{test:?}:\n{str}") }
-        }
-    }
-}
-
-type TestR = std::io::Cursor<Vec<u8>>;
 type TestW = WriterFmt<String>;
 type TestRng = rand::rngs::ThreadRng;
-type TestCtors = S3CtorsRW<TestR, TestW, TestRng>;
+type TestCsv = S3Csv<TestW>;
+type Sep = (&'static str, char);
 
-fn make_ctors() -> TestCtors {
+const STD_SEP: Sep = ("\n", ',');
+
+fn make_ctors() -> S3CtorsRW<TestW> {
     let mut ctors = S3CtorsRW::new();
     let eng = || IsValidChar::Eng(IsValidCharEng::new_any());
 
@@ -167,7 +39,176 @@ fn make_ctors() -> TestCtors {
     reduced.set_s3(4);
     ctors.add_txt_var(2, reduced, eng());
 
+    const WORDS: [&str; 8] =
+        ["red", "green", "blue", "cyan", "gray", "pink", "teal", "gold"];
+    for k in 2..=WORDS.len() {
+        let mut var = TxtVariation::new(k);
+        var.add_str_iter(WORDS[..k].iter().copied());
+        ctors.add_txt_var(RADIX_VAR + k as u16, var, eng());
+    }
+
+    ctors.add_ctor(CONST_ID, Box::new(ConstCtor));
     ctors
+}
+
+/// `var_id` of a word enum with `s3 = k` is `RADIX_VAR + k` (`k` in `2..=8`).
+const RADIX_VAR: u16 = 100;
+
+fn radix(k: u16) -> S3Type {
+    S3Type::new_dyn_txt_variation(RADIX_VAR + k, None)
+}
+
+/// A user field with `s3 = 1` (no data): always `const`.
+const CONST_ID: u32 = 7;
+struct ConstCtor;
+struct ConstField;
+
+impl S3WriterInfo for ConstField {
+    fn bits_once(&self) -> u8 {
+        0
+    }
+
+    fn s3_once(&self) -> u64 {
+        1
+    }
+}
+
+impl S3WriterRand<TestW> for ConstField {
+    type Error = std::io::Error;
+
+    fn write(
+        &mut self,
+        _: u64,
+        w: &mut TestW,
+        _: &mut dyn RngMinimal,
+    ) -> std::io::Result<()> {
+        w.write_str("const")
+    }
+}
+
+impl<'a> S3Reader<S3Text<'a>> for ConstField {
+    type Error = std::io::Error;
+
+    fn read(&mut self, r: &mut S3Text<'a>) -> std::io::Result<u64> {
+        match &*r.read_while(|c| c.is_ascii_alphabetic(), true)? {
+            "const" => Ok(0),
+            _ => Err(std::io::ErrorKind::InvalidData.into()),
+        }
+    }
+}
+
+impl S3CtorRW<TestW> for ConstCtor {
+    fn ctor_reader(&self, _: &[u8]) -> S3DynReader {
+        Box::new(ConstField)
+    }
+
+    fn ctor_writer(&self, _: &[u8]) -> S3DynWriter<TestW> {
+        Box::new(ConstField)
+    }
+}
+
+fn konst() -> S3Type {
+    S3Type::new_dyn(CONST_ID, vec![])
+}
+
+fn make_csv(types: impl IntoIterator<Item = S3Type>, sep: &Sep) -> TestCsv {
+    let mut csv = S3Csv::new(make_ctors(), CsvSepInfo::new(sep.0, sep.1)).unwrap();
+    types.into_iter().for_each(|ty| csv.add_column("col", ty).unwrap());
+    csv
+}
+
+fn csv_hide(csv: &TestCsv, data: &[u8]) -> String {
+    let mut out = WriterFmt::new(String::new());
+    let mut filler = RngFiller::new(rng());
+    csv.hide_all(&mut &data[..], &mut out, &mut filler).unwrap();
+    out.take_inner()
+}
+
+fn csv_reveal(csv: &TestCsv, text: &str) -> crate::Result<Vec<u8>> {
+    let mut w = vec![];
+    csv.reveal_all(&mut text.as_bytes(), &mut w)?;
+    Ok(w)
+}
+
+/// Hide → reveal; the last record must carry data (no extra fully fake record).
+/// # Returns
+/// Trailing garbage bytes.
+fn check_roundtrip(csv: &TestCsv, end: &str, data: &[u8]) -> Result<usize, String> {
+    let n = data.len();
+    let text = csv_hide(csv, data);
+    let got = csv_reveal(csv, &text).map_err(|err| format!("reveal error {err:?}"))?;
+    if got.len() < n || got[..n] != data[..] {
+        return Err(format!("wrong data (got len {})", got.len()))
+    }
+
+    let records: Vec<&str> = text.split_terminator(end).collect();
+    if n > 0 && records.len() > 2 {
+        let cut = records[..records.len() - 1].join(end) + end;
+        if let Ok(cut) = csv_reveal(csv, &cut) {
+            if cut.len() >= n && cut[..n] == data[..] {
+                return Err("extra record".into())
+            }
+        }
+    }
+    Ok(got.len() - n)
+}
+
+#[test]
+fn test_csv() {
+    let mut rng = rng();
+    let mut tests = vec![
+        "Давай".to_string().into_bytes(),
+        vec![0b1111_1111; 42],
+        vec![0b1111_1101; 42],
+        vec![0b1010_0101; 42],
+        "Давай проверим этот текст, что ли?".to_string().into_bytes(),
+    ];
+    for len in [3, 17, 25, 67, 129, 255, 997, 1023, 9999, 1024 * 25] {
+        tests.push((0..len).map(|_| rng.r8()).collect());
+    }
+
+    let price = || {
+        S3Type::new_price_float(
+            2,
+            3,
+            PricePostfixInfo::new_empty(),
+            FracVariation::HighNum,
+        )
+    };
+    let sigs = || {
+        let time = S3Type::new_time;
+        [
+            vec![
+                ("prod_id", S3Type::new_id(21, 2, 1)),
+                ("price", price()),
+                ("time", time(TimeFormat::HMS)),
+            ],
+            vec![("prod_id", S3Type::new_id(1, 1, 0)), ("time", time(TimeFormat::HMS))],
+            vec![
+                ("user_id", S3Type::new_id(13, 2, 1)),
+                ("time_a", time(TimeFormat::HMSMill)),
+                ("time_b", time(TimeFormat::HMSMill)),
+                ("value", S3Type::new_price_int(3, 2, PricePostfixInfo::new_0(1))),
+                ("amount", S3Type::new_int_num(3, false)),
+            ],
+            vec![
+                ("lvl", S3Type::new_dyn_txt_variation(1, None)),
+                ("type", S3Type::new_dyn_txt_variation(0, None)),
+            ],
+        ]
+    };
+
+    for test in &tests {
+        for sig in sigs() {
+            let mut csv = S3Csv::new(make_ctors(), CsvSepInfo::new_std()).unwrap();
+            sig.into_iter()
+                .for_each(|(name, ty)| csv.add_column(name, ty).unwrap());
+            let text = csv_hide(&csv, test);
+            let got = csv_reveal(&csv, &text).unwrap();
+            assert_eq!(test, &got[..test.len()]);
+            assert!(got.len() <= test.len() + 16);
+        }
+    }
 }
 
 fn rand_postfix(rng: &mut TestRng) -> (PricePostfixInfo, String) {
@@ -245,8 +286,6 @@ fn rand_s3_type(rng: &mut TestRng) -> (S3Type, String) {
 
 #[test]
 fn test_s3_types_random_rw() {
-    use crate::text::s3::{S3Reader, S3WriterRand};
-
     let mut rng = rng();
     let ctors = make_ctors();
     let mut failures = vec![];
@@ -263,8 +302,7 @@ fn test_s3_types_random_rw() {
             w.write(x, &mut s, &mut rng).unwrap();
             let s = s.take_inner();
 
-            let mut sr =
-                StrReadWraper::new_std(std::io::Cursor::new(s.clone().into_bytes()));
+            let mut sr = StrReadWraper::new_std(s.as_bytes());
             match r.read(&mut sr) {
                 Ok(y) if y == x => {}
                 res => failures.push(format!("{desc}: x={x} -> {s:?} -> {res:?}")),
@@ -275,53 +313,19 @@ fn test_s3_types_random_rw() {
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
 }
 
-fn csv_hide(
-    sig: &S3Signature,
-    ctors: &TestCtors,
-    sep: &(&'static str, char),
-    data: &[u8],
-    rng: &mut TestRng,
-) -> String {
-    let mut csv = CsvWriter::new(sep.0.into(), sep.1);
-    sig.iter_writers(ctors).for_each(|ty| csv.add_column_str("col", ty));
-
-    let mut out = WriterFmt::new(String::new());
-    let mut read = data;
-    let mut s3full = S3Full::new(&mut read, &mut out, rng).unwrap();
-    csv.write_all(&mut s3full).unwrap();
-    out.take_inner()
-}
-
-fn csv_reveal(
-    sig: &S3Signature,
-    ctors: &TestCtors,
-    sep: &(&'static str, char),
-    text: &str,
-) -> std::io::Result<Vec<u8>> {
-    let mut csv = CsvReader::new(sep.0.into(), sep.1);
-    sig.iter_readers(ctors).for_each(|ty| csv.add_column(ty));
-
-    let mut r = StrReadWraper::new_std(std::io::Cursor::new(text.as_bytes().to_vec()));
-    let mut w = Vec::new();
-    let mut s3full = S3FullReader::new(&mut r, &mut w);
-    csv.read_all(&mut s3full)?;
-    Ok(w)
-}
-
 #[test]
 fn test_csv_random() {
     let mut rng = rng();
-    let ctors = make_ctors();
     let seps = [("\n", ','), ("\n", ';'), ("\r\n", ','), ("\n", '|'), ("\r\n", '\t')];
     let mut failures = vec![];
     let mut max_garbage = 0;
 
     for _ in 0..400 {
-        let mut sig = S3Signature::new();
+        let mut types = vec![];
         let mut descs = vec![];
         for _ in 0..rng.r8_range(1..=6) {
             let (ty, desc) = rand_s3_type(&mut rng);
-            sig.add_s3_type(ty);
+            types.push(ty);
             descs.push(desc);
         }
         let sep = &seps[rng.r8_range(0..=(seps.len() - 1) as u8) as usize];
@@ -329,32 +333,145 @@ fn test_csv_random() {
         let data: Vec<u8> = (0..n).map(|_| rng.r8()).collect();
         let ctx = format!("n={n}, sep={sep:?}, sig=[{}]", descs.join(", "));
 
-        let text = csv_hide(&sig, &ctors, sep, &data, &mut rng);
-        let got = match csv_reveal(&sig, &ctors, sep, &text) {
-            Ok(got) => got,
-            Err(err) => {
-                failures.push(format!("reveal error {err:?}: {ctx}"));
-                continue
-            }
-        };
-        if got.len() < n || got[..n] != data[..] {
-            failures.push(format!("wrong data (got len {}): {ctx}", got.len()));
-            continue
-        }
-        max_garbage = max_garbage.max(got.len() - n);
-
-        // the last record must carry data (no extra fully fake record)
-        let records: Vec<&str> = text.split_terminator(sep.0).collect();
-        if n > 0 && records.len() > 2 {
-            let cut = records[..records.len() - 1].join(sep.0) + sep.0;
-            if let Ok(got) = csv_reveal(&sig, &ctors, sep, &cut) {
-                if got.len() >= n && got[..n] == data[..] {
-                    failures.push(format!("extra record: {ctx}"));
-                }
-            }
+        match check_roundtrip(&make_csv(types, sep), sep.0, &data) {
+            Ok(garbage) => max_garbage = max_garbage.max(garbage),
+            Err(err) => failures.push(format!("{err}: {ctx}")),
         }
     }
 
     println!("max trailing garbage bytes: {max_garbage}");
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// Small / prime radices, big fields (a chunk product overflows `u64`), `s3 = 1` columns.
+#[test]
+fn test_csv_edge_radices() {
+    let num = |len, zeroed| S3Type::new_int_num(len, zeroed);
+    let sigs = || -> Vec<(&str, Vec<S3Type>)> {
+        vec![
+            ("[2]", vec![radix(2)]),
+            ("[3]", vec![radix(3)]),
+            ("[3, 7]", vec![radix(3), radix(7)]),
+            ("[2, 2, 2]", vec![radix(2), radix(2), radix(2)]),
+            ("[4, 4]", vec![radix(4), radix(4)]),
+            ("[7, 3, 5]", vec![radix(7), radix(3), radix(5)]),
+            ("[8, 6, 5]", vec![radix(8), radix(6), radix(5)]),
+            ("[10^18]", vec![num(18, true)]),
+            ("[10^18, 10^17]", vec![num(18, true), num(17, false)]),
+            ("[3, 10^18, 5]", vec![radix(3), num(18, false), radix(5)]),
+            ("[10^18, 7, 10^18]", vec![num(18, true), radix(7), num(18, true)]),
+            ("[1, 3]", vec![konst(), radix(3)]),
+            ("[3, 1]", vec![radix(3), konst()]),
+            ("[1, 2, 1]", vec![konst(), radix(2), konst()]),
+            ("[1, 10^18, 1, 1]", vec![konst(), num(18, true), konst(), konst()]),
+        ]
+    };
+
+    let mut rng = rng();
+    let mut failures = vec![];
+    for n in [0, 1, 2, 7, 8, 9, 63, 64, 65, 300] {
+        for _ in 0..4 {
+            for (desc, types) in sigs() {
+                let data: Vec<u8> = (0..n).map(|_| rng.r8()).collect();
+                if let Err(err) = check_roundtrip(&make_csv(types, &STD_SEP), "\n", &data)
+                {
+                    failures.push(format!("{err}: n={n}, sig={desc}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
+}
+
+fn is_schema_err<T>(res: crate::Result<T>) -> bool {
+    matches!(res, Err(Error::InvalidS3Schema(_)))
+}
+
+#[test]
+fn test_csv_invalid_schema() {
+    assert!(is_schema_err(S3Csv::<TestW>::new(make_ctors(), CsvSepInfo::new("", ','))));
+
+    let mut filler = RngFiller::new(rng());
+    for types in [vec![], vec![konst()], vec![konst(), konst()]] {
+        let csv = make_csv(types, &STD_SEP);
+        let mut out = WriterFmt::new(String::new());
+        assert!(is_schema_err(csv.hide_all(&mut &[1u8][..], &mut out, &mut filler)));
+        assert!(is_schema_err(csv_reveal(&csv, "col\nconst\n")));
+    }
+}
+
+#[test]
+fn test_csv_reveal_invalid_text() {
+    let types = || vec![S3Type::new_time(TimeFormat::HM), radix(3)];
+    let csv = make_csv(types(), &STD_SEP);
+    let text = csv_hide(&csv, &[0xA5; 40]);
+
+    // a cut record, a value out of s3, garbage
+    let cut = &text[..text.trim_end().rfind(',').unwrap()];
+    for bad in
+        [cut, "col,col\n25:00,red\n", "col,col\n12:00;red\n", "col,col\n\u{1F600}\n"]
+    {
+        assert!(csv_reveal(&csv, bad).is_err(), "{bad:?}");
+    }
+    // a lost line end at the text end is fine
+    assert_eq!(
+        csv_reveal(&csv, text.trim_end()).unwrap(),
+        csv_reveal(&csv, &text).unwrap()
+    );
+    assert!(csv_reveal(&csv, "").unwrap().is_empty());
+}
+
+/// `HideSession` / `RevealSession` + `PlainHeader`: the exact length, segments inside a record.
+#[test]
+fn test_csv_session() {
+    let mut rng = rng();
+    let sigs = || {
+        [
+            vec![S3Type::new_id(10, 2, 0)],
+            vec![S3Type::new_time(TimeFormat::HMS), radix(3), konst()],
+            vec![S3Type::new_int_num(18, true), radix(7), S3Type::new_int_num(18, false)],
+        ]
+    };
+    for n in [0, 1, 5, 16, 17, 100, 1000] {
+        for csv in sigs().map(|types| make_csv(types, &STD_SEP)) {
+            let data: Vec<u8> = (0..n).map(|_| rng.r8()).collect();
+            let mut filler = RngFiller::new(rand::rng());
+            let mut r = &data[..];
+            let mut src = PayloadSrc::new(&mut r, &mut filler);
+            let mut out = WriterFmt::new(String::new());
+            let mut hs =
+                HideSession::new(&PlainHeader, &csv, &csv, MsgType::File, n as u64)
+                    .unwrap();
+            assert!(hs.next(&mut src, &(), &mut out).unwrap().is_break());
+            hs.finish(&mut src).unwrap();
+            let text = out.take_inner();
+
+            let mut got = vec![];
+            let mut dst = PayloadDst::new(&mut got);
+            let mut rs = RevealSession::new(PlainHeader, &csv);
+            assert!(rs.next(&mut dst, &(), &text).unwrap().is_break());
+            assert_eq!(rs.finish(dst).unwrap(), MsgType::File);
+            assert_eq!(got, data, "n={n}");
+        }
+    }
+}
+
+/// The `Id` prefix keeps growing across the header and the data segments.
+#[test]
+fn test_csv_session_id_continues() {
+    let csv = make_csv([S3Type::new_id(10, 2, 0)], &STD_SEP);
+    let data = [0x5Au8; 64];
+    let mut filler = RngFiller::new(rand::rng());
+    let mut r = &data[..];
+    let mut src = PayloadSrc::new(&mut r, &mut filler);
+    let mut out = WriterFmt::new(String::new());
+    let mut hs = HideSession::new(&PlainHeader, &csv, &csv, MsgType::Txt, 64).unwrap();
+    assert!(hs.next(&mut src, &(), &mut out).unwrap().is_break());
+
+    let prefixes: Vec<u64> = out
+        .lines()
+        .skip(1)
+        .map(|id| id[..id.len() - 2].parse().unwrap())
+        .collect();
+    assert!(prefixes.windows(2).all(|w| w[0] < w[1]), "{prefixes:?}");
 }

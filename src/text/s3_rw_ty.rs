@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::io::Read;
 
 use crate::text::id::{IdReader, IdWriter};
 use crate::text::num::{S3NumsReader, S3NumsWriter, S3RevNumsWriter};
@@ -16,10 +17,13 @@ use crate::text::txt_enum::{
     IsValidChar, TxtVariation, TxtVariationReader, TxtVariationWriter,
 };
 
-pub type S3DynReader<R> = Box<dyn S3Reader<StrReadWraper<R>, Error = std::io::Error>>;
-pub type S3DynWriter<W, Rng> = Box<dyn S3WriterRand<W, Rng, Error = std::io::Error>>;
+/// The text a reader parses; `dyn Read`, so readers do not depend on the source type.
+pub type S3Text<'a> = StrReadWraper<dyn Read + 'a>;
 
-pub enum S3TypeWriter<W, Rng> {
+pub type S3DynReader = Box<dyn for<'a> S3Reader<S3Text<'a>, Error = std::io::Error>>;
+pub type S3DynWriter<W> = Box<dyn S3WriterRand<W, Error = std::io::Error>>;
+
+pub enum S3TypeWriter<W> {
     Time(WrapR<S3TimeRW>),
     IntPrice(S3IntPriceWriter),
     FloatPrice(S3FloatPriceWriter),
@@ -27,7 +31,7 @@ pub enum S3TypeWriter<W, Rng> {
     IntNumRev(WrapR<S3RevNumsWriter>),
     IntNum(WrapR<S3NumsWriter>),
     TxtVariation(TxtVariationWriter),
-    Dyn(S3DynWriter<W, Rng>),
+    Dyn(S3DynWriter<W>),
 }
 
 macro_rules! sub_call_impl_w {
@@ -48,7 +52,7 @@ macro_rules! sub_call_impl_w {
     };
 }
 
-impl<W: WriteExt, Rng: RngMinimal> S3WriterInfo for S3TypeWriter<W, Rng> {
+impl<W> S3WriterInfo for S3TypeWriter<W> {
     fn bits_once(&self) -> u8 {
         sub_call_impl_w!(self bits_once())
     }
@@ -58,24 +62,29 @@ impl<W: WriteExt, Rng: RngMinimal> S3WriterInfo for S3TypeWriter<W, Rng> {
     }
 }
 
-impl<W: WriteExt, Rng: RngMinimal> S3WriterRand<W, Rng> for S3TypeWriter<W, Rng> {
+impl<W: WriteExt> S3WriterRand<W> for S3TypeWriter<W> {
     type Error = std::io::Error;
 
-    fn write(&mut self, x: u64, w: &mut W, rng: &mut Rng) -> Result<(), Self::Error> {
+    fn write(
+        &mut self,
+        x: u64,
+        w: &mut W,
+        rng: &mut dyn RngMinimal,
+    ) -> Result<(), Self::Error> {
         sub_call_impl_w!(self write(x, w, rng))
     }
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-pub enum S3TypeReader<R> {
+pub enum S3TypeReader {
     Time(S3TimeRW),
     IntPrice(S3IntPriceReader),
     FloatPrice(S3FloatPriceReader),
     Id(IdReader),
     IntNum(S3NumsReader),
     TxtVariation(TxtVariationReader),
-    Dyn(S3DynReader<R>),
+    Dyn(S3DynReader),
 }
 
 macro_rules! sub_call_impl_r {
@@ -96,7 +105,7 @@ macro_rules! sub_call_impl_r {
     };
 }
 
-impl<R: std::io::Read> S3WriterInfo for S3TypeReader<R> {
+impl S3WriterInfo for S3TypeReader {
     fn bits_once(&self) -> u8 {
         sub_call_impl_r!(self bits_once())
     }
@@ -106,26 +115,27 @@ impl<R: std::io::Read> S3WriterInfo for S3TypeReader<R> {
     }
 }
 
-impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for S3TypeReader<R> {
+impl<'a> S3Reader<S3Text<'a>> for S3TypeReader {
     type Error = std::io::Error;
 
-    fn read(&mut self, r: &mut StrReadWraper<R>) -> Result<u64, Self::Error> {
+    fn read(&mut self, r: &mut S3Text<'a>) -> Result<u64, Self::Error> {
         sub_call_impl_r!(self read(r))
     }
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-pub trait S3CtorRW<R, W, Rng> {
-    fn ctor_reader(&self, ctor_args: &[u8]) -> S3DynReader<R>;
-    fn ctor_writer(&self, ctor_args: &[u8]) -> S3DynWriter<W, Rng>;
+pub trait S3CtorRW<W> {
+    fn ctor_reader(&self, ctor_args: &[u8]) -> S3DynReader;
+    fn ctor_writer(&self, ctor_args: &[u8]) -> S3DynWriter<W>;
 }
 
-pub struct S3CtorsRW<R, W, Rng> {
-    map: HashMap<u32, Box<dyn S3CtorRW<R, W, Rng>>>,
+/// User field types and word enums by id.
+pub struct S3CtorsRW<W> {
+    map: HashMap<u32, Box<dyn S3CtorRW<W>>>,
     variations: HashMap<u16, (TxtVariation, IsValidChar)>,
 }
-impl<R, W, Rng> S3CtorsRW<R, W, Rng> {
+impl<W> S3CtorsRW<W> {
     pub fn new() -> Self {
         Self {
             map: HashMap::with_capacity(16),
@@ -156,7 +166,7 @@ impl<R, W, Rng> S3CtorsRW<R, W, Rng> {
 
     /// # Panics
     /// * if `!self.is_unused_id(id)`
-    pub fn add_ctor(&mut self, id: u32, ctor: Box<dyn S3CtorRW<R, W, Rng>>) {
+    pub fn add_ctor(&mut self, id: u32, ctor: Box<dyn S3CtorRW<W>>) {
         if self.map.insert(id, ctor).is_some() {
             panic!("S3CtorsRW: id ({id}) is already used!")
         }
@@ -164,7 +174,7 @@ impl<R, W, Rng> S3CtorsRW<R, W, Rng> {
 
     /// # Panics
     /// * if `self.is_unused_id(id)`
-    pub fn ctor_reader(&self, id: u32, ctor_args: &[u8]) -> S3DynReader<R> {
+    pub fn ctor_reader(&self, id: u32, ctor_args: &[u8]) -> S3DynReader {
         match self.map.get(&id) {
             Some(ctor) => ctor.ctor_reader(ctor_args),
             None => panic!("S3CtorsRW(ctor_reader): unknown id ({id})!"),
@@ -173,7 +183,7 @@ impl<R, W, Rng> S3CtorsRW<R, W, Rng> {
 
     /// # Panics
     /// * if `self.is_unused_var_id(id)`
-    pub fn ctor_var_reader(&self, var_id: u16, default: Option<u32>) -> S3TypeReader<R> {
+    pub fn ctor_var_reader(&self, var_id: u16, default: Option<u32>) -> S3TypeReader {
         match self.variations.get(&var_id) {
             Some((var, valid_char)) => S3TypeReader::TxtVariation(
                 var.clone().seal_r(valid_char.clone(), default),
@@ -186,7 +196,7 @@ impl<R, W, Rng> S3CtorsRW<R, W, Rng> {
 
     /// # Panics
     /// * if `self.is_unused_id(id)`
-    pub fn ctor_writer(&self, id: u32, ctor_args: &[u8]) -> S3DynWriter<W, Rng> {
+    pub fn ctor_writer(&self, id: u32, ctor_args: &[u8]) -> S3DynWriter<W> {
         match self.map.get(&id) {
             Some(ctor) => ctor.ctor_writer(ctor_args),
             None => panic!("S3CtorsRW(ctor_writer): unknown id ({id})!"),
@@ -195,7 +205,7 @@ impl<R, W, Rng> S3CtorsRW<R, W, Rng> {
 
     /// # Panics
     /// * if `self.is_unused_var_id(id)`
-    pub fn ctor_var_writer(&self, var_id: u16) -> S3TypeWriter<W, Rng> {
+    pub fn ctor_var_writer(&self, var_id: u16) -> S3TypeWriter<W> {
         match self.variations.get(&var_id) {
             Some((var, _)) => S3TypeWriter::TxtVariation(var.clone().seal_w()),
             None => {
@@ -289,10 +299,7 @@ impl S3Type {
         matches!(self, Self::Dyn { .. })
     }
 
-    pub fn to_dyn_writer<R, W, Rng>(
-        &self,
-        ctors: &S3CtorsRW<R, W, Rng>,
-    ) -> S3TypeWriter<W, Rng> {
+    pub fn to_dyn_writer<W>(&self, ctors: &S3CtorsRW<W>) -> S3TypeWriter<W> {
         match self {
             Self::Dyn { dyn_id, args } => {
                 S3TypeWriter::Dyn(ctors.ctor_writer(*dyn_id, args.as_slice()))
@@ -302,10 +309,7 @@ impl S3Type {
         }
     }
 
-    pub fn to_dyn_reader<R, W, Rng>(
-        &self,
-        ctors: &S3CtorsRW<R, W, Rng>,
-    ) -> S3TypeReader<R> {
+    pub fn to_dyn_reader<W>(&self, ctors: &S3CtorsRW<W>) -> S3TypeReader {
         match self {
             Self::Dyn { dyn_id, args } => {
                 S3TypeReader::Dyn(ctors.ctor_reader(*dyn_id, args.as_slice()))
@@ -319,7 +323,7 @@ impl S3Type {
 
     /// # Panics
     /// * if `self.is_dyn()`
-    pub fn to_writer<W, Rng>(&self) -> S3TypeWriter<W, Rng> {
+    pub fn to_writer<W>(&self) -> S3TypeWriter<W> {
         match *self {
             S3Type::Time(fmt) => S3TypeWriter::Time(WrapR(S3TimeRW::new(fmt))),
 
@@ -354,7 +358,7 @@ impl S3Type {
 
     /// # Panics
     /// * if `self.is_dyn()`
-    pub fn to_reader<R>(&self) -> S3TypeReader<R> {
+    pub fn to_reader(&self) -> S3TypeReader {
         match *self {
             S3Type::Time(fmt) => S3TypeReader::Time(S3TimeRW::new(fmt)),
             S3Type::IntPrice { int_len, postfix, .. } => {
@@ -398,17 +402,25 @@ impl S3Signature {
         self.s3_types.push(s3_type);
     }
 
-    pub fn iter_readers<'a, R, W, Rng>(
+    pub fn len(&self) -> usize {
+        self.s3_types.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.s3_types.is_empty()
+    }
+
+    pub fn iter_readers<'a, W>(
         &'a self,
-        ctors: &'a S3CtorsRW<R, W, Rng>,
-    ) -> impl Iterator<Item = S3TypeReader<R>> + 'a {
+        ctors: &'a S3CtorsRW<W>,
+    ) -> impl Iterator<Item = S3TypeReader> + 'a {
         self.s3_types.iter().map(|x| x.to_dyn_reader(ctors))
     }
 
-    pub fn iter_writers<'a, R, W, Rng>(
+    pub fn iter_writers<'a, W>(
         &'a self,
-        ctors: &'a S3CtorsRW<R, W, Rng>,
-    ) -> impl Iterator<Item = S3TypeWriter<W, Rng>> + 'a {
+        ctors: &'a S3CtorsRW<W>,
+    ) -> impl Iterator<Item = S3TypeWriter<W>> + 'a {
         self.s3_types.iter().map(|x| x.to_dyn_writer(ctors))
     }
 }
@@ -420,7 +432,7 @@ mod tests {
 
     #[test]
     fn test_is_unused_var_id() {
-        let mut ctors = S3CtorsRW::<(), (), ()>::new();
+        let mut ctors = S3CtorsRW::<()>::new();
         assert!(ctors.is_unused_var_id(3));
         assert!(ctors.is_unused_id(3));
 

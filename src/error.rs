@@ -73,6 +73,8 @@ pub enum Error {
         "AvgSum params are out of range: bits {bits} (1..=6), chunk size {chunk_size} (1..=64)"
     )]
     InvalidAvgSumParams { bits: u8, chunk_size: u8 },
+    #[error("Invalid S3 schema: {0}")]
+    InvalidS3Schema(&'static str),
     #[error("{0}")]
     Other(String),
 }

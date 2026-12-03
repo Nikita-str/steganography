@@ -1,98 +1,313 @@
-use super::{CsvHeaderReader, CsvHeaderWriter, CsvLineReader, CsvLineWriter, CsvSepInfo};
-use crate::text::s3::{RngMinimal, S3Full, S3FullReader};
-use crate::text::s3_rw_ty::{S3TypeReader, S3TypeWriter};
-use crate::text::str_writer::WriteExt;
 use std::borrow::Cow;
+use std::cell::{RefCell, RefMut};
+use std::io::{BufRead, Read, Write};
+use std::ops::ControlFlow;
 
-pub struct CsvWriter<W, R> {
+use super::{CsvHeaderReader, CsvHeaderWriter, CsvSepInfo};
+use crate::payload::{Filler, PayloadDst, PayloadSrc};
+use crate::prelude::*;
+use crate::stego::{Cursor, HideReport, Hider, MethodParams, ParamBytes, Revealer};
+use crate::text::s3::{
+    FillerRng, S3DigitDst, S3DigitSrc, S3Reader, S3WriterInfo, S3WriterRand,
+};
+use crate::text::s3_rw_ty::{S3CtorsRW, S3Signature, S3Text, S3Type, S3TypeWriter};
+use crate::text::str_reader::{PeakableReadExt, StrReadWraper};
+use crate::text::str_writer::WriteExt;
+
+/// S3 cover text as CSV: a header line, then records until the payload ends (the last one is
+/// completed by fake values). A slot is a field: `cur.slot % columns` is its column, so a
+/// segment may end inside a record. A chunk may continue in the next record.
+/// Hide: cover `()`, stego `W`. Reveal: cover `()`, stego `str` (or `reveal_all` over `Read`).
+pub struct S3Csv<W> {
+    sig: S3Signature,
+    ctors: S3CtorsRW<W>,
     header: CsvHeaderWriter,
-    line: CsvLineWriter<W, R>,
+    header_r: CsvHeaderReader,
     sep: CsvSepInfo,
+    /// `s3` of each column.
+    radices: Vec<u64>,
+    /// Payload bits of a chunk that starts at each column.
+    chunk_bits: Vec<u8>,
+    /// Kept between the `hide` calls of a carrier: stateful fields (the `Id` prefix) go on.
+    writers: RefCell<Vec<S3TypeWriter<W>>>,
 }
-impl<W: WriteExt, Rng: RngMinimal> CsvWriter<W, Rng> {
-    pub fn new_std() -> Self {
-        Self::new("\n".into(), ',')
-    }
 
-    pub fn new(end: Cow<'static, str>, sep: char) -> Self {
-        Self {
+/// `floor(log2)` of the product of the radices from each column on (cyclic, a chunk may continue
+/// in the next record) while it fits `u64`; `0` if all radices are `1`.
+fn chunk_plan(radices: &[u64]) -> Vec<u8> {
+    let n = radices.len();
+    // each cycle has a radix `>= 2` (or the product stays `1`), so 64 cycles overflow
+    let cycle = || radices.iter().cycle().take(64 * n);
+    let bits = |start| {
+        let mut prod = 1u64;
+        for &r in cycle().skip(start) {
+            let Some(p) = prod.checked_mul(r) else { break };
+            prod = p;
+        }
+        prod.ilog2() as u8
+    };
+    (0..n).map(bits).collect()
+}
+
+impl<W> S3Csv<W> {
+    pub fn new(ctors: S3CtorsRW<W>, sep: CsvSepInfo) -> Result<Self> {
+        if sep.end.is_empty() {
+            return Err(Error::InvalidS3Schema("empty line end"))
+        }
+        Ok(Self {
+            sig: S3Signature::new(),
+            ctors,
             header: CsvHeaderWriter::new(),
-            line: CsvLineWriter::new(),
-            sep: CsvSepInfo { end, sep },
-        }
+            header_r: CsvHeaderReader::new(),
+            sep,
+            radices: vec![],
+            chunk_bits: vec![],
+            writers: RefCell::new(vec![]),
+        })
     }
 
-    pub fn add_column_str(&mut self, str: &'static str, ty: S3TypeWriter<W, Rng>) {
-        self.header.add_name_str(str);
-        self.line.add_column(ty);
-    }
-
-    pub fn add_column_string(&mut self, str: String, ty: S3TypeWriter<W, Rng>) {
-        self.header.add_name_string(str);
-        self.line.add_column(ty);
-    }
-
-    pub fn write_all<R>(
+    /// # Panics
+    /// * if `ty` is a `Dyn` / `DynTxtVariation` with an id unknown to the ctors
+    pub fn add_column(
         &mut self,
-        s3full: &mut S3Full<'_, R, W, Rng>,
-    ) -> Result<(), std::io::Error>
-    where
-        R: std::io::Read,
-    {
-        self.header.write_header(s3full.writer_mut(), &self.sep)?;
+        name: impl Into<Cow<'static, str>>,
+        ty: S3Type,
+    ) -> Result<()> {
+        let radix = ty.to_dyn_writer(&self.ctors).s3_once();
+        if radix == 0 {
+            return Err(Error::InvalidS3Schema("a column without values (s3 = 0)"))
+        }
+        self.header.add_name(name);
+        self.header_r.add_column();
+        self.sig.add_s3_type(ty);
+        self.radices.push(radix);
+        self.chunk_bits = chunk_plan(&self.radices);
+        Ok(())
+    }
 
-        loop {
-            self.line.write_line(s3full, &self.sep, false)?;
+    pub fn columns(&self) -> usize {
+        self.radices.len()
+    }
 
-            // we need writer atleast one line to make non-empty CSV, so break only after first iter
-            if s3full.is_eof_stream() {
-                break
+    /// No-header mode: reveals until the text ends; the output ends with random bytes (the
+    /// padding of the last chunk and the fake values), the length needs a header.
+    pub fn reveal_all(&self, stego: &mut dyn Read, w: &mut dyn Write) -> Result<()> {
+        let mut r = StrReadWraper::new_std(stego);
+        let mut dst = PayloadDst::new(w);
+        let _ = self.reveal_from(&mut r, &mut Cursor::default(), &mut dst)?;
+        dst.finish()?;
+        Ok(())
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.chunk_bits.iter().all(|n| *n == 0) {
+            return Err(Error::InvalidS3Schema("no capacity (no column with s3 > 1)"))
+        }
+        Ok(())
+    }
+
+    fn col(&self, slot: u64) -> usize {
+        (slot % self.radices.len() as u64) as usize
+    }
+
+    /// Re-reads the fields before `cur` (no random access in a text).
+    fn reveal_from(
+        &self,
+        r: &mut S3Text<'_>,
+        cur: &mut Cursor,
+        dst: &mut PayloadDst,
+    ) -> Result<ControlFlow<()>> {
+        self.check()?;
+        if PeakableReadExt::is_eof(r.wrap_mut())? {
+            return Ok(ControlFlow::Continue(()))
+        }
+        self.header_r.read_header(r.wrap_mut(), &self.sep)?;
+
+        // per call: the readers are not shared between the reveals
+        let mut readers: Vec<_> = self.sig.iter_readers(&self.ctors).collect();
+        let mut digits = S3DigitDst::default();
+        let last_col = self.radices.len() - 1;
+        for slot in 0.. {
+            let col = self.col(slot);
+            if col == 0 && PeakableReadExt::is_eof(r.wrap_mut())? {
+                return Ok(ControlFlow::Continue(()))
             }
+            if col != 0 {
+                r.wrap_mut().read_char_expect(self.sep.sep, false)?;
+            }
+            let (d, radix) = (readers[col].read(r)?, self.radices[col]);
+            if d >= radix {
+                return Err(Error::ErrorIO(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("S3Csv: value {d} of column {col} is out of s3 {radix}"),
+                )))
+            }
+            if col == last_col {
+                r.wrap_mut().read_str_expect(&self.sep.end, true)?;
+            }
+            if slot < cur.slot {
+                continue
+            }
+            cur.slot = slot + 1;
+            if radix == 1 {
+                continue
+            }
+            if !digits.is_open() {
+                digits.open(self.chunk_bits[col]);
+            }
+            if let Some((bits, n)) = digits.digit(d, radix) {
+                if dst.put(bits, n)?.is_break() {
+                    return Ok(ControlFlow::Break(()))
+                }
+            }
+        }
+        unreachable!()
+    }
+}
+
+impl<W: WriteExt> S3Csv<W> {
+    /// No-header mode: the whole `msg` (the reveal output has a random tail, see `reveal_all`).
+    pub fn hide_all(
+        &self,
+        msg: &mut dyn BufRead,
+        stego: &mut W,
+        filler: &mut dyn Filler,
+    ) -> Result<()> {
+        let (mut cur, mut src) = (Cursor::default(), PayloadSrc::new(msg, filler));
+        self.hide(&(), stego, &mut cur, &mut src)?;
+        self.fill_rest(&(), stego, &mut cur, &mut src)
+    }
+
+    /// The writers from the carrier start are new ones.
+    fn writers(&self, cur: &Cursor) -> RefMut<'_, Vec<S3TypeWriter<W>>> {
+        let mut writers = self.writers.borrow_mut();
+        if cur.slot == 0 || writers.len() != self.radices.len() {
+            writers.clear();
+            writers.extend(self.sig.iter_writers(&self.ctors));
+        }
+        writers
+    }
+
+    /// `None`: a fake value.
+    fn write_field(
+        &self,
+        writer: &mut S3TypeWriter<W>,
+        x: Option<u64>,
+        w: &mut W,
+        cur: &mut Cursor,
+        filler: &mut dyn Filler,
+    ) -> std::io::Result<()> {
+        let col = self.col(cur.slot);
+        if cur.slot == 0 {
+            self.header.write_header(w, &self.sep)?;
+        } else if col != 0 {
+            w.write_char(self.sep.sep)?;
+        }
+        let rng = &mut FillerRng(filler);
+        match x {
+            Some(x) => writer.write(x, w, rng)?,
+            None => writer.write_fake(w, rng)?,
+        }
+        if col == self.radices.len() - 1 {
+            w.write_str(&self.sep.end)?;
+        }
+        cur.slot += 1;
+        Ok(())
+    }
+}
+
+impl<W: WriteExt> Hider for S3Csv<W> {
+    type Cover = ();
+    type Stego = W;
+
+    fn capacity_bits(&self, _: &(), _: &W, _: &Cursor) -> Option<u64> {
+        None
+    }
+
+    /// Stops right after the chunk with the last payload bits (inside a record).
+    fn hide(
+        &self,
+        _: &(),
+        w: &mut W,
+        cur: &mut Cursor,
+        src: &mut PayloadSrc,
+    ) -> Result<HideReport> {
+        self.check()?;
+        let start = src.bits_taken();
+        let mut writers = self.writers(cur);
+        let mut digits = S3DigitSrc::default();
+        while digits.is_open() || !src.is_eof()? {
+            let col = self.col(cur.slot);
+            let radix = self.radices[col];
+            let x = if radix == 1 {
+                0
+            } else {
+                if !digits.is_open() {
+                    let opened = digits.open(self.chunk_bits[col], src)?;
+                    debug_assert!(opened);
+                }
+                digits.digit(radix, src)
+            };
+            self.write_field(&mut writers[col], Some(x), w, cur, src.filler())?;
+        }
+        Ok(HideReport { bits: src.bits_taken() - start })
+    }
+
+    /// Completes the record by fake values (or writes the header + one fake record).
+    fn fill_rest(
+        &self,
+        _: &(),
+        w: &mut W,
+        cur: &mut Cursor,
+        src: &mut PayloadSrc,
+    ) -> Result<()> {
+        self.check()?;
+        let mut writers = self.writers(cur);
+        while cur.slot == 0 || self.col(cur.slot) != 0 {
+            let col = self.col(cur.slot);
+            self.write_field(&mut writers[col], None, w, cur, src.filler())?;
         }
         Ok(())
     }
 }
 
-pub struct CsvReader<R> {
-    header: CsvHeaderReader,
-    line: CsvLineReader<R>,
-    sep: CsvSepInfo,
+impl<W> Revealer for S3Csv<W> {
+    type Cover = ();
+    type Stego = str;
+
+    fn reveal(
+        &self,
+        _: &(),
+        stego: &str,
+        cur: &mut Cursor,
+        dst: &mut PayloadDst,
+    ) -> Result<ControlFlow<()>> {
+        let mut r = StrReadWraper::new_std(stego.as_bytes());
+        self.reveal_from(&mut r, cur, dst)
+    }
 }
-impl<R: std::io::Read> CsvReader<R> {
-    pub fn new_std() -> Self {
-        Self::new("\n".into(), ',')
+
+/// The schema does not fit the params: the data method is the header one (`with_params`), so
+/// both segments must be the same `S3Csv`.
+impl<W> MethodParams for &S3Csv<W> {
+    fn to_params(&self) -> ParamBytes {
+        ParamBytes::default()
     }
 
-    pub fn new(end: Cow<'static, str>, sep: char) -> Self {
-        Self {
-            header: CsvHeaderReader::new(),
-            line: CsvLineReader::new(),
-            sep: CsvSepInfo { end, sep },
+    fn from_params(_: &ParamBytes) -> Result<Self> {
+        Err(Error::InvalidS3Schema(
+            "the params do not hold the schema, use `with_params`",
+        ))
+    }
+
+    fn with_params(&self, params: &ParamBytes) -> Result<Self> {
+        if params.iter().any(|b| *b != 0) {
+            return Err(Error::InvalidHeader("unused S3Csv params are not zero"))
         }
+        Ok(*self)
     }
 
-    pub fn add_column(&mut self, ty: S3TypeReader<R>) {
-        self.line.add_column(ty);
-        self.header.add_column();
-    }
-
-    pub fn read_all<W>(
-        &mut self,
-        s3full: &mut S3FullReader<'_, R, W>,
-    ) -> Result<(), std::io::Error>
-    where
-        W: std::io::Write,
-    {
-        self.header.read_header(s3full.reader_mut(), &self.sep)?;
-
-        loop {
-            self.line.read_line(s3full, &self.sep, false)?;
-
-            // a non-empty CSV has at least one line, so break only after the first read
-            if s3full.is_eof_stream() {
-                break
-            }
-        }
-        Ok(())
+    fn same_slot_unit(&self, other: &Self) -> bool {
+        std::ptr::eq(*self, *other)
     }
 }

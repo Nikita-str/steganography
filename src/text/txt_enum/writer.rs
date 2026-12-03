@@ -30,12 +30,17 @@ impl S3WriterInfo for TxtVariationWriter {
     }
 }
 
-impl<W: WriteExt, Rng: RngMinimal> S3WriterRand<W, Rng> for TxtVariationWriter {
+impl<W: WriteExt> S3WriterRand<W> for TxtVariationWriter {
     type Error = std::io::Error;
 
     /// # Panics
     /// * if `self.s3_once() <= x`
-    fn write(&mut self, mut x: u64, w: &mut W, rng: &mut Rng) -> Result<(), Self::Error> {
+    fn write(
+        &mut self,
+        mut x: u64,
+        w: &mut W,
+        rng: &mut dyn RngMinimal,
+    ) -> Result<(), Self::Error> {
         debug_assert!(x < self.s3_once());
 
         if self.ratio != 1 {

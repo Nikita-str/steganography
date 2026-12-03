@@ -43,7 +43,7 @@ impl S3WriterInfo for TxtVariationReader {
     }
 }
 
-impl<R: std::io::Read> S3Reader<StrReadWraper<R>> for TxtVariationReader {
+impl<R: std::io::Read + ?Sized> S3Reader<StrReadWraper<R>> for TxtVariationReader {
     type Error = std::io::Error;
 
     fn read(&mut self, r: &mut StrReadWraper<R>) -> Result<u64, Self::Error> {
