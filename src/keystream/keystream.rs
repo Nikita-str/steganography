@@ -4,6 +4,16 @@ pub type Seed = [u8; 32];
 /// Separates the streams of one seed by purpose (ChaCha stream id).
 pub type StreamId = u64;
 
+/// The data filler and the hider randomness (directions, ties, channel order).
+pub const FILLER_STREAM: StreamId = 0;
+
+/// From the thread rng (a CSPRNG seeded by the OS).
+pub fn random_seed() -> Seed {
+    let mut seed = [0; 32];
+    rand::rng().fill_bytes(&mut seed);
+    seed
+}
+
 /// Keystream of a CSPRNG: a continuous byte stream, so the bytes do not depend on how the
 /// reads are split; the same seed and stream id give the same bytes.
 pub trait Keystream {

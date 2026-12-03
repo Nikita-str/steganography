@@ -2,7 +2,7 @@ use super::error::{CliError, CliResult};
 use super::msg::{self, Msg, SaveArg};
 use clap::{Parser, Subcommand};
 use image::RgbImage;
-use steganography::payload::{PayloadDst, PayloadSrc, RngFiller};
+use steganography::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use steganography::png::algo::{self, AvgSum, Delta, LessSign};
 use steganography::png::prelude::*;
 use steganography::stego::{Hider, MethodParams};
@@ -159,7 +159,7 @@ impl PicArgs {
         let modified_img = ImgPaths::new_any(info.modified_img);
 
         let mut r = &msg[..];
-        let mut filler = RngFiller::new(rand::rng());
+        let mut filler = StreamFiller::default();
         let mut src = PayloadSrc::new(&mut r, &mut filler);
         let len = msg.len() as u64;
         Ok(algo::hide_imgs(

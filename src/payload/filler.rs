@@ -1,6 +1,7 @@
-use rand::Rng;
-
 use super::low_mask;
+use crate::keystream::{
+    FILLER_STREAM, Keystream, KeystreamKind, KeystreamRegistry, random_seed,
+};
 
 /// Source of bits for the cover area without payload.
 pub trait Filler {
@@ -33,18 +34,29 @@ impl Filler for ZeroFiller {
     }
 }
 
-/// Random bits from `rng`, taken by `u64` words.
-pub struct RngFiller<R> {
-    rng: R,
+/// Filler bits from a keystream, taken by `u64` words.
+pub struct StreamFiller<K> {
+    ks: K,
     word: u64,
     rest: u8,
 }
-impl<R: Rng> RngFiller<R> {
-    pub fn new(rng: R) -> Self {
-        Self { rng, word: 0, rest: 0 }
+impl<K: Keystream> StreamFiller<K> {
+    pub fn new(ks: K) -> Self {
+        Self { ks, word: 0, rest: 0 }
     }
 }
-impl<R: Rng> Filler for RngFiller<R> {
+impl StreamFiller<Box<dyn Keystream>> {
+    /// Unkeyed: a random seed, nothing to share with the revealer.
+    pub fn os_seeded(kind: &KeystreamKind) -> Self {
+        Self::new(kind.stream(&random_seed(), FILLER_STREAM))
+    }
+}
+impl Default for StreamFiller<Box<dyn Keystream>> {
+    fn default() -> Self {
+        Self::os_seeded(&KeystreamRegistry::DEFAULT)
+    }
+}
+impl<K: Keystream> Filler for StreamFiller<K> {
     #[inline]
     fn bits(&mut self, n: u8) -> u64 {
         debug_assert!(n <= 64);
@@ -55,7 +67,7 @@ impl<R: Rng> Filler for RngFiller<R> {
             return ret
         }
 
-        let next = self.rng.next_u64();
+        let next = self.ks.next_word();
         let need = n - self.rest;
         let ret = (self.word | next.unbounded_shl(self.rest as u32)) & low_mask(n);
         self.word = next.unbounded_shr(need as u32);
@@ -64,6 +76,6 @@ impl<R: Rng> Filler for RngFiller<R> {
     }
 
     fn fill(&mut self, buf: &mut [u8]) {
-        self.rng.fill_bytes(buf);
+        self.ks.fill_stream(buf);
     }
 }

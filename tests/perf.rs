@@ -10,7 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use image::{Rgb, RgbImage};
 use rand::Rng;
-use steganography::payload::{Filler, PayloadDst, PayloadSrc, RngFiller, ZeroFiller};
+use steganography::keystream::{KeystreamRegistry, RngStream};
+use steganography::payload::{Filler, PayloadDst, PayloadSrc, StreamFiller, ZeroFiller};
 use steganography::png::ImgPaths;
 use steganography::png::algo::{
     AvgSum, Delta, LessSign, hide_imgs, reveal_imgs, reveal_imgs_with_covers,
@@ -99,7 +100,7 @@ impl Report {
     }
 }
 
-/// `PayloadSrc` / `PayloadDst` over a plain channel buffer, plus `RngFiller`.
+/// `PayloadSrc` / `PayloadDst` over a plain channel buffer, plus `StreamFiller`.
 #[test]
 #[ignore]
 fn perf_bits() {
@@ -138,14 +139,29 @@ fn perf_bits() {
         assert!(got == msg, "payload bits={bits}: roundtrip mismatch");
     }
 
-    let mut filler = RngFiller::new(rand::rng());
+    let mut filler = StreamFiller::default();
+    filler_cases(&mut report, &mut filler, "rng_filler", msg.len());
+    for kind in &KeystreamRegistry::BUILTIN {
+        let mut filler = StreamFiller::os_seeded(kind);
+        filler_cases(
+            &mut report,
+            &mut filler,
+            &format!("filler {}", kind.name),
+            msg.len(),
+        );
+    }
+    let mut filler = StreamFiller::new(RngStream::new(rand::rng()));
+    filler_cases(&mut report, &mut filler, "filler thread_rng", msg.len());
+    report.save();
+}
+
+fn filler_cases(report: &mut Report, filler: &mut impl Filler, name: &str, len: usize) {
     for n in [1u8, 7, 64] {
-        let calls = (msg.len() * 8).div_ceil(n as usize);
-        report.measure(&format!("rng_filler n={n}"), msg.len(), 3, || {
+        let calls = (len * 8).div_ceil(n as usize);
+        report.measure(&format!("{name} n={n}"), len, 3, || {
             (0..calls).fold(0u64, |acc, _| acc ^ filler.bits(n))
         });
     }
-    report.save();
 }
 
 fn noisy_img(w: u32, h: u32) -> RgbImage {
@@ -162,7 +178,7 @@ where
     H: Hider<Cover = (), Stego = RgbImage> + MethodParams,
 {
     let mut r = msg;
-    let mut filler = RngFiller::new(rand::rng());
+    let mut filler = StreamFiller::default();
     let mut src = PayloadSrc::new(&mut r, &mut filler);
     let (len, mods) = (msg.len() as u64, ImgPaths::new(mods));
     hide_imgs(header, method, &mut src, len, MsgType::Txt, &inits, &mods).unwrap();
@@ -249,7 +265,7 @@ where
     let mut s =
         HideSession::new(&PlainHeader, header, method, MsgType::Txt, len).unwrap();
     let mut r = msg;
-    let mut filler = RngFiller::new(rand::rng());
+    let mut filler = StreamFiller::default();
     let mut src = PayloadSrc::new(&mut r, &mut filler);
     assert!(s.next(&mut src, &(), img).unwrap().is_break());
     s.finish(&mut src).unwrap();
@@ -343,7 +359,7 @@ fn perf_s3_csv() {
     csv.add_column("col", price).unwrap();
     csv.add_column("col", S3Type::new_time(TimeFormat::HMS)).unwrap();
 
-    let mut filler = RngFiller::new(rand::rng());
+    let mut filler = StreamFiller::default();
     let text = report.measure("csv hide (id, price, time)", data.len(), 3, || {
         let mut out = WriterFmt::new(String::with_capacity(data.len() * 4));
         csv.hide_all(&mut &data[..], &mut out, &mut filler).unwrap();
@@ -388,7 +404,7 @@ fn perf_repeat_char() {
     let typo = RepeatConstTypo::new('.', ' ');
     let method = RepeatChar::<_, Vec<u8>>::new(BIT_FREQ, typo).unwrap();
     let method_dyn = RepeatChar::<_, dyn std::io::Write>::new(BIT_FREQ, typo).unwrap();
-    let mut filler = RngFiller::new(rand::rng());
+    let mut filler = StreamFiller::default();
     let out_cap = init.len() + msg.len() * 8;
     let modified = report.measure("repeat_char hide", msg.len(), 3, || {
         let mut out = Vec::with_capacity(out_cap);

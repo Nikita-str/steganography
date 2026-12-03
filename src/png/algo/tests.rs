@@ -4,7 +4,7 @@ use image::{Rgb, RgbImage};
 use rand::{Rng, RngExt};
 
 use super::*;
-use crate::payload::{PayloadDst, PayloadSrc, RngFiller};
+use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use crate::png::prelude::*;
 use crate::prelude::*;
 use crate::stego::{
@@ -54,7 +54,7 @@ where
     let dir = tmp_dir(name);
     let (inputs, outputs) = make_imgs(&dir, n, w, w);
     let mut r = MSG;
-    let mut filler = RngFiller::new(rand::rng());
+    let mut filler = StreamFiller::default();
     let mut src = PayloadSrc::new(&mut r, &mut filler);
     let modified = ImgPaths::new(outputs.clone());
     let len = MSG.len() as u64;
@@ -102,7 +102,7 @@ where
     let mut s =
         HideSession::new(&PlainHeader, header, method, MsgType::File, len).unwrap();
     let mut r = data;
-    let mut filler = RngFiller::new(rand::rng());
+    let mut filler = StreamFiller::default();
     let mut src = PayloadSrc::new(&mut r, &mut filler);
     let mut used = 0;
     for img in imgs.iter_mut() {

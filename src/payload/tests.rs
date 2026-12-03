@@ -4,6 +4,7 @@ use std::ops::ControlFlow;
 use rand::{Rng, RngExt};
 
 use super::*;
+use crate::keystream::{FILLER_STREAM, Keystream, KeystreamRegistry, random_seed};
 
 /// `BufRead` that returns 1..=3 bytes per `fill_buf`.
 struct Chunked<'a> {
@@ -230,9 +231,32 @@ fn test_payload_dst_tail() {
 }
 
 #[test]
-fn test_rng_filler() {
+fn test_stream_filler_bits_follow_keystream() {
+    let (seed, kind) = (random_seed(), KeystreamRegistry::DEFAULT);
+    let ks = kind.stream(&seed, FILLER_STREAM);
+    let (mut filler, mut same) =
+        (StreamFiller::new(ks), StreamFiller::new(kind.stream(&seed, FILLER_STREAM)));
+    let mut bytes = vec![0; 4096];
+    kind.stream(&seed, FILLER_STREAM).fill_stream(&mut bytes);
+
     let mut rng = rand::rng();
-    let mut filler = RngFiller::new(rand::rng());
+    let mut at = 0usize;
+    while at + 64 <= bytes.len() * 8 {
+        let n = rng.random_range(0..=64);
+        let bits = filler.bits(n);
+        assert_eq!(bits, same.bits(n));
+        for i in 0..n as usize {
+            let bit = (bytes[(at + i) / 8] >> ((at + i) % 8)) & 1;
+            assert_eq!((bits >> i) & 1, bit as u64, "bit {}", at + i);
+        }
+        at += n as usize;
+    }
+}
+
+#[test]
+fn test_stream_filler() {
+    let mut rng = rand::rng();
+    let mut filler = StreamFiller::default();
     let mut ones = 0u64;
     let mut total = 0u64;
     for _ in 0..20_000 {

@@ -2,7 +2,7 @@ use super::error::{CliError, CliResult};
 use super::msg::{self, Msg, SaveArg};
 use clap::{Parser, Subcommand};
 use steganography::MsgType;
-use steganography::payload::RngFiller;
+use steganography::payload::StreamFiller;
 use steganography::text::{RepeatChar, RepeatConstTypo};
 
 #[derive(Parser, Debug)]
@@ -66,7 +66,7 @@ impl TxtArgs {
         let cover = self.init.into_string()?;
         let method = RepeatChar::new(bit_freq, RepeatConstTypo::new(typo_a, typo_b))?;
         let mut stego = Vec::with_capacity(cover.len() + msg.len() * 8);
-        let mut filler = RngFiller::new(rand::rng());
+        let mut filler = StreamFiller::default();
         method.hide_all(&cover, &msg, &mut stego, &mut filler)?;
         msg::output(ty, stego, modified)
     }

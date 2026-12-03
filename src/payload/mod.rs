@@ -2,7 +2,7 @@
 //!
 //! - `src`: `PayloadSrc` (hide: bytes -> bits, filler after EOF);
 //! - `dst`: `PayloadDst` (reveal: bits -> bytes, optional bit limit);
-//! - `filler`: `Filler`, `RngFiller`, `ZeroFiller`.
+//! - `filler`: `Filler`, `StreamFiller`, `ZeroFiller`.
 
 mod dst;
 mod filler;
@@ -12,7 +12,7 @@ mod src;
 mod tests;
 
 pub use dst::PayloadDst;
-pub use filler::{Filler, RngFiller, ZeroFiller};
+pub use filler::{Filler, StreamFiller, ZeroFiller};
 pub use src::{PayloadSrc, RandPool};
 
 /// Mask of the low `n` bits, `n <= 64`.

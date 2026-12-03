@@ -84,12 +84,12 @@ impl HiddenByteWriter for S3RevealerBytesPair<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::payload::RngFiller;
+    use crate::payload::StreamFiller;
 
     #[test]
     fn test_zero_s3_is_err() {
         let data = [1u8; 4];
-        let mut filler = RngFiller::new(rand::rng());
+        let mut filler = StreamFiller::default();
         let mut bytes = &data[..];
         let mut src = PayloadSrc::new(&mut bytes, &mut filler);
         let mut pair = S3HiderBytesPair::new(&mut src);
@@ -105,7 +105,7 @@ mod tests {
         for _ in 0..300 {
             let data: Vec<u8> =
                 (0..rng.random_range(0..40)).map(|_| rng.random()).collect();
-            let mut filler = RngFiller::new(rand::rng());
+            let mut filler = StreamFiller::default();
             let mut r = &data[..];
             let mut src = PayloadSrc::new(&mut r, &mut filler);
             let mut pair = S3HiderBytesPair::new(&mut src);

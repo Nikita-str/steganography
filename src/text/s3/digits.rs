@@ -95,12 +95,12 @@ impl S3DigitDst {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::payload::{PayloadDst, RngFiller};
+    use crate::payload::{PayloadDst, StreamFiller};
     use rand::RngExt;
 
     /// Digits of `chunks` (the bits and the radices of each one) → bits.
     fn roundtrip(data: &[u8], chunks: &[(u8, &[u64])]) {
-        let mut filler = RngFiller::new(rand::rng());
+        let mut filler = StreamFiller::default();
         let mut r = data;
         let mut src = PayloadSrc::new(&mut r, &mut filler);
         let (mut digits, mut hide) = (S3DigitSrc::default(), vec![]);
@@ -206,7 +206,7 @@ mod tests {
     /// The last digit is not limited by `max`: e.g. 2 bits in a radix 7 digit reach 4..7 too.
     #[test]
     fn test_digits_last_covers_radix() {
-        let mut filler = RngFiller::new(rand::rng());
+        let mut filler = StreamFiller::default();
         let mut rng = rand::rng();
         let mut seen = [false; 7];
         for _ in 0..1000 {
@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn test_digits_eof() {
-        let mut filler = RngFiller::new(rand::rng());
+        let mut filler = StreamFiller::default();
         let mut r: &[u8] = &[];
         let mut src = PayloadSrc::new(&mut r, &mut filler);
         assert!(!S3DigitSrc::default().open(8, &mut src).unwrap());

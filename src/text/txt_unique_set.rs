@@ -205,7 +205,7 @@ impl TxtUniqueSetReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::payload::{PayloadDst, PayloadSrc, RngFiller};
+    use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
     use crate::text::s3::{S3HiderBytesPair, S3RevealerBytesPair};
     use crate::text::txt_enum::IsValidCharEng;
 
@@ -233,7 +233,7 @@ mod tests {
         // let bytes = vec![11u8];
         // let bytes = vec![173u8, 23u8, 74u8, 28u8, 209u8, 130u8, 42u8, 45u8];
         let mut bytes = &bytes[..];
-        let mut filler = RngFiller::new(rand::rng());
+        let mut filler = StreamFiller::default();
         let mut src = PayloadSrc::new(&mut bytes, &mut filler);
         let mut hider_r = S3HiderBytesPair::new(&mut src);
 
@@ -267,7 +267,7 @@ mod tests {
         };
 
         let mut r = data;
-        let mut filler = RngFiller::new(rand::rng());
+        let mut filler = StreamFiller::default();
         let mut src = PayloadSrc::new(&mut r, &mut filler);
         let mut hider_r = S3HiderBytesPair::new(&mut src);
 

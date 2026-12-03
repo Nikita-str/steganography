@@ -1,7 +1,7 @@
 use rand::{Rng, RngExt};
 
 use super::*;
-use crate::payload::{PayloadDst, PayloadSrc, RngFiller};
+use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use crate::prelude::*;
 use crate::stego::{
     Cursor, Header, HideSession, Hider, MethodParams, PlainHeader, RevealSession,
@@ -57,7 +57,7 @@ type Rc = RepeatChar<RepeatConstTypo, Vec<u8>>;
 
 fn hide(rc: &Rc, cover: &str, msg: &[u8]) -> Result<String> {
     let mut out = vec![];
-    rc.hide_all(cover, msg, &mut out, &mut RngFiller::new(rand::rng()))?;
+    rc.hide_all(cover, msg, &mut out, &mut StreamFiller::default())?;
     Ok(String::from_utf8(out).unwrap())
 }
 
@@ -140,7 +140,7 @@ fn test_repeat_char_hide_to_carrier_end() -> Result<()> {
 
     let mut msg = vec![0; cap as usize / 8 + 10];
     rand::rng().fill_bytes(&mut msg);
-    let (mut r, mut filler) = (&msg[..], RngFiller::new(rand::rng()));
+    let (mut r, mut filler) = (&msg[..], StreamFiller::default());
     let mut src = PayloadSrc::new(&mut r, &mut filler);
     let mut out = vec![];
     let mut cur = Cursor::default();
@@ -227,7 +227,7 @@ fn test_repeat_char_session() -> Result<()> {
         let mut msg = vec![0; rng.random_range(0..=cap as usize / 8)];
         rng.fill_bytes(&mut msg);
 
-        let (mut r, mut filler) = (&msg[..], RngFiller::new(rand::rng()));
+        let (mut r, mut filler) = (&msg[..], StreamFiller::default());
         let mut src = PayloadSrc::new(&mut r, &mut filler);
         let len = msg.len() as u64;
         let mut s = HideSession::new(&PlainHeader, rc, rc, MsgType::File, len)?;

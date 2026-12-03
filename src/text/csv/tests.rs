@@ -1,5 +1,5 @@
 use super::{CsvSepInfo, S3Csv};
-use crate::payload::{PayloadDst, PayloadSrc, RngFiller};
+use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use crate::stego::{HideSession, PlainHeader, RevealSession};
 use crate::text::price::{FracVariation, PricePostfixInfo};
 use crate::text::s3::{RngMinimal, S3Reader, S3WriterInfo, S3WriterRand};
@@ -119,7 +119,7 @@ fn make_csv(types: impl IntoIterator<Item = S3Type>, sep: &Sep) -> TestCsv {
 
 fn csv_hide(csv: &TestCsv, data: &[u8]) -> String {
     let mut out = WriterFmt::new(String::new());
-    let mut filler = RngFiller::new(rng());
+    let mut filler = StreamFiller::default();
     csv.hide_all(&mut &data[..], &mut out, &mut filler).unwrap();
     out.take_inner()
 }
@@ -475,7 +475,7 @@ fn is_schema_err<T>(res: crate::Result<T>) -> bool {
 fn test_csv_invalid_schema() {
     assert!(is_schema_err(S3Csv::<TestW>::new(make_ctors(), CsvSepInfo::new("", ','))));
 
-    let mut filler = RngFiller::new(rng());
+    let mut filler = StreamFiller::default();
     for types in [vec![], vec![konst()], vec![konst(), konst()]] {
         let csv = make_csv(types, &STD_SEP);
         let mut out = WriterFmt::new(String::new());
@@ -519,7 +519,7 @@ fn test_csv_session() {
     for n in [0, 1, 5, 16, 17, 100, 1000] {
         for csv in sigs().map(|types| make_csv(types, &STD_SEP)) {
             let data: Vec<u8> = (0..n).map(|_| rng.r8()).collect();
-            let mut filler = RngFiller::new(rand::rng());
+            let mut filler = StreamFiller::default();
             let mut r = &data[..];
             let mut src = PayloadSrc::new(&mut r, &mut filler);
             let mut out = WriterFmt::new(String::new());
@@ -545,7 +545,7 @@ fn test_csv_session() {
 fn test_csv_session_id_continues() {
     let csv = make_csv([S3Type::new_id(10, 2, 0)], &STD_SEP);
     let data = [0x5Au8; 64];
-    let mut filler = RngFiller::new(rand::rng());
+    let mut filler = StreamFiller::default();
     let mut r = &data[..];
     let mut src = PayloadSrc::new(&mut r, &mut filler);
     let mut out = WriterFmt::new(String::new());

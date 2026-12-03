@@ -1,6 +1,6 @@
 use rand::{Rng, RngExt};
 
-use super::{Keystream, KeystreamKind, KeystreamRegistry, Seed};
+use super::{Keystream, KeystreamKind, KeystreamRegistry, Seed, random_seed};
 use crate::Error;
 
 fn bytes(kind: &KeystreamKind, seed: &Seed, stream: u64, n: usize) -> Vec<u8> {
@@ -9,15 +9,9 @@ fn bytes(kind: &KeystreamKind, seed: &Seed, stream: u64, n: usize) -> Vec<u8> {
     buf
 }
 
-fn rand_seed() -> Seed {
-    let mut seed = [0; 32];
-    rand::rng().fill_bytes(&mut seed);
-    seed
-}
-
 #[test]
 fn test_keystream_deterministic() {
-    let seed = rand_seed();
+    let seed = random_seed();
     let mut other = seed;
     other[31] ^= 1;
     for kind in &KeystreamRegistry::BUILTIN {
@@ -32,7 +26,7 @@ fn test_keystream_deterministic() {
 
 #[test]
 fn test_keystream_split_reads() {
-    let seed = rand_seed();
+    let seed = random_seed();
     let kind = KeystreamRegistry::DEFAULT;
     let whole = bytes(&kind, &seed, 1, 2000);
     let mut rng = rand::rng();
@@ -56,7 +50,7 @@ fn test_keystream_split_reads() {
 
 #[test]
 fn test_keystream_xor() {
-    let seed = rand_seed();
+    let seed = random_seed();
     let kind = KeystreamRegistry::DEFAULT;
     let mut data = vec![0; 150];
     rand::rng().fill_bytes(&mut data);
