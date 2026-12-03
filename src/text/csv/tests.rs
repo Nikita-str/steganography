@@ -211,6 +211,39 @@ fn test_csv() {
     }
 }
 
+#[test]
+#[ignore = "example: prints the cover CSV, run with `--ignored --nocapture`"]
+fn example_csv_hide_reveal() {
+    let data = "let mut rng = rand::rng();\nrng.random_range(0..10);";
+    let price = S3Type::new_price_float(
+        2,
+        3,
+        PricePostfixInfo::new_empty(),
+        FracVariation::HighNum,
+    );
+    let mut csv = S3Csv::new(make_ctors(), CsvSepInfo::new_std()).unwrap();
+    csv.add_column("prod_id", S3Type::new_id(21, 2, 1)).unwrap();
+    csv.add_column("price", price).unwrap();
+    csv.add_column("time", S3Type::new_time(TimeFormat::HMS)).unwrap();
+    csv.add_column("color", S3Type::new_dyn_txt_variation(103, None))
+        .unwrap();
+
+    let text = csv_hide(&csv, data.as_bytes());
+    let revealed = csv_reveal(&csv, &text).unwrap();
+    let (payload, tail) = revealed.split_at(data.len());
+
+    println!("### hidden ({} bytes):\n{data}\n", data.len());
+    println!(
+        "### cover CSV ({} bytes, efficiency {:.4}):\n{text}",
+        text.len(),
+        csv.efficiency()
+    );
+    println!("### revealed:\n{}\n", String::from_utf8_lossy(payload));
+    println!("### random tail ({} bytes, no length yet): {tail:?}", tail.len());
+
+    assert_eq!(data.as_bytes(), payload);
+}
+
 fn rand_postfix(rng: &mut TestRng) -> (PricePostfixInfo, String) {
     match rng.r8_range(0..=2) {
         0 => (PricePostfixInfo::new_empty(), "empty".into()),
@@ -378,6 +411,57 @@ fn test_csv_edge_radices() {
                     failures.push(format!("{err}: n={n}, sig={desc}"));
                 }
             }
+        }
+    }
+    assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
+}
+
+#[test]
+fn test_csv_efficiency_fixed() {
+    let eff = |types: Vec<S3Type>| make_csv(types, &STD_SEP).efficiency();
+    assert_eq!(eff(vec![]), 0.0);
+    assert_eq!(eff(vec![konst(), konst()]), 0.0);
+    assert_eq!(eff(vec![radix(2)]), 1.0);
+    assert_eq!(eff(vec![radix(4), konst(), radix(8)]), 1.0);
+    // 3^40 = 2^63.4: 63 bits per 40 fields
+    let expected = 63.0 / (40.0 * 3f64.log2());
+    assert!((eff(vec![radix(3)]) - expected).abs() < 1e-12);
+    assert!((eff(vec![konst(), radix(3), konst()]) - expected).abs() < 1e-12);
+}
+
+/// `efficiency` vs the payload bits per `Σ log2(s3)` of a real cover text.
+#[test]
+fn test_csv_efficiency_measured() {
+    let mut rng = rng();
+    let ctors = make_ctors();
+    let mut failures = vec![];
+    for _ in 0..20 {
+        let mut types = vec![];
+        let mut descs = vec![];
+        for _ in 0..rng.r8_range(1..=6) {
+            let (ty, desc) = rand_s3_type(&mut rng);
+            types.push(ty);
+            descs.push(desc);
+        }
+        let record_bits: f64 = types
+            .iter()
+            .map(|ty| (ty.to_dyn_writer(&ctors).s3_once() as f64).log2())
+            .sum();
+        let csv = make_csv(types, &STD_SEP);
+        let data: Vec<u8> = (0..16_000).map(|_| rng.r8()).collect();
+        let records = csv_hide(&csv, &data).lines().count() - 1;
+
+        let cap = records as f64 * record_bits;
+        let measured = (data.len() * 8) as f64 / cap;
+        // the last chunk & record, <= 1 bit per chunk before the cycle
+        let tol = (64.0 + 2.0 * record_bits + csv.columns() as f64) / cap;
+        let eff = csv.efficiency();
+        // println!("eff = {:.2}%  :  [{}]", eff * 100., descs.join(", "));
+        if (measured - eff).abs() > tol {
+            failures.push(format!(
+                "eff={eff:.5}, measured={measured:.5}, tol={tol:.5}, sig=[{}]",
+                descs.join(", ")
+            ));
         }
     }
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));

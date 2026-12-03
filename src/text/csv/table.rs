@@ -89,6 +89,46 @@ impl<W> S3Csv<W> {
         self.radices.len()
     }
 
+    /// Share of the text capacity (`Σ log2(s3)` of the fields) taken by the payload in the long
+    /// run (the cycle of the chunk plan); `0` with no capacity.
+    pub fn efficiency(&self) -> f64 {
+        if self.check().is_err() {
+            return 0.0
+        }
+        // the chunk starts are a function of the previous start: after `columns` chunks the
+        // start is inside the cycle
+        let mut col = 0;
+        for _ in 0..self.radices.len() {
+            col = self.chunk_span(col).0;
+        }
+        let (start, mut bits, mut cap) = (col, 0u64, 0.0);
+        loop {
+            let (next, n, c) = self.chunk_span(col);
+            (col, bits, cap) = (next, bits + n as u64, cap + c);
+            if col == start {
+                return bits as f64 / cap
+            }
+        }
+    }
+
+    /// The chunk at `col` (as `hide` opens it): `(the column after it, payload bits, Σ log2(s3)
+    /// of its fields)`. Needs `check`.
+    fn chunk_span(&self, mut col: usize) -> (usize, u8, f64) {
+        let c = self.radices.len();
+        while self.radices[col] == 1 {
+            col = (col + 1) % c;
+        }
+        let n = self.chunk_bits[col];
+        // the digit with `max < r` is the last one: `2^n - 1 < r_1 * ... * r_j`
+        let (mut prod, mut cap) = (1u128, 0.0);
+        while prod < 1 << n {
+            prod *= self.radices[col] as u128;
+            cap += (self.radices[col] as f64).log2();
+            col = (col + 1) % c;
+        }
+        (col, n, cap)
+    }
+
     /// No-header mode: reveals until the text ends; the output ends with random bytes (the
     /// padding of the last chunk and the fake values), the length needs a header.
     pub fn reveal_all(&self, stego: &mut dyn Read, w: &mut dyn Write) -> Result<()> {
