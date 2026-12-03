@@ -1,8 +1,12 @@
 use rand::{Rng, RngCore};
 
 use super::*;
-use crate::payload::RngFiller;
-use crate::stego::{Header, HideSession, PlainHeader, RevealSession};
+use crate::payload::{PayloadDst, PayloadSrc, RngFiller};
+use crate::prelude::*;
+use crate::stego::{
+    Cursor, Header, HideSession, Hider, MethodParams, PlainHeader, RevealSession,
+    Revealer,
+};
 
 const INIT: &str = "\
 Наказанный сынок не успел подрасти\n\

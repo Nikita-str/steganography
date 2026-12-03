@@ -1,7 +1,6 @@
 mod cli;
 use clap::Parser;
-use cli::{Cli, CliCmd, PicCmd};
-use steganography::prelude::*;
+use cli::{Cli, CliCmd, CliResult, PicCmd, TxtCmd};
 
 fn main() {
     let start = std::time::Instant::now();
@@ -12,7 +11,7 @@ fn main() {
     }
 }
 
-fn main_inner_err_handle(cli: Cli) -> Result<()> {
+fn main_inner_err_handle(cli: Cli) -> CliResult<()> {
     if let Err(err) = main_inner(cli) {
         println!("Error: {err}");
         return Err(err)
@@ -20,7 +19,7 @@ fn main_inner_err_handle(cli: Cli) -> Result<()> {
     Ok(())
 }
 
-fn main_inner(cli: Cli) -> Result<()> {
+fn main_inner(cli: Cli) -> CliResult<()> {
     match cli.cmd {
         CliCmd::PicCmd(args) => match args.cmd {
             PicCmd::DeltaHide { .. } => args.delta_hide()?,
@@ -31,8 +30,8 @@ fn main_inner(cli: Cli) -> Result<()> {
             PicCmd::LessSignificantReveal { .. } => args.less_sign_reveal()?,
         },
         CliCmd::TxtCmd(args) => match args.cmd {
-            cli::TxtCmd::RepeatHide { .. } => args.repeat_hide()?,
-            cli::TxtCmd::RepeatReveal { .. } => args.repeat_reveal()?,
+            TxtCmd::RepeatHide { .. } => args.repeat_hide()?,
+            TxtCmd::RepeatReveal { .. } => args.repeat_reveal()?,
         },
     }
     Ok(())
@@ -44,7 +43,7 @@ mod tests {
     const PROG_NAME: &str = "steganography";
 
     #[test]
-    fn test_txt_cli() -> Result<()> {
+    fn test_txt_cli() -> CliResult<()> {
         let freq = "71";
 
         // HIDE:

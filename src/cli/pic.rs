@@ -1,83 +1,11 @@
+use super::error::{CliError, CliResult};
+use super::msg::{self, Msg, SaveArg};
 use clap::{Parser, Subcommand};
-
 use image::RgbImage;
 use steganography::payload::{PayloadDst, PayloadSrc, RngFiller};
 use steganography::png::algo::{self, AvgSum, Delta, LessSign};
 use steganography::png::prelude::*;
-use steganography::prelude::*;
 use steganography::stego::{Hider, MethodParams};
-use steganography::text::{RepeatChar, RepeatConstTypo};
-
-// TODO: text in code comment
-// TODO: .webp
-// TODO: alpha channel : ignore?
-
-// TODO: chacha8rng for noise
-
-#[derive(Parser, Debug)]
-pub struct Cli {
-    #[command(subcommand)]
-    pub cmd: CliCmd,
-}
-
-#[derive(Parser, Debug)]
-pub enum CliCmd {
-    #[command(name = "txt")]
-    TxtCmd(TxtArgs),
-
-    #[command(name = "pic")]
-    PicCmd(PicArgs),
-}
-
-#[derive(Parser, Debug)]
-pub struct TxtArgs {
-    #[arg(long = "init")]
-    /// Initial text. Can be text, or txt file (add prefix `file:` then).
-    init: Msg,
-
-    #[command(subcommand)]
-    pub cmd: TxtCmd,
-}
-
-#[derive(Debug, Subcommand)]
-pub enum TxtCmd {
-    #[command(name = "txt-repeat-hide", aliases = &["txt-rh", "txt-r+"])]
-    RepeatHide {
-        #[arg(long = "msg")]
-        /// Message that will be hidden.
-        msg: Msg,
-
-        #[arg(long = "mod")]
-        /// Where save hidden message.
-        modified: Option<String>,
-
-        #[arg(long = "freq")]
-        /// Frequency of a repeat typo.
-        bit_freq: u16,
-
-        #[arg(long = "typo-a", default_value_t = ' ')]
-        /// Typo for cases when we cannot just repeat.
-        typo_a: char,
-
-        #[arg(long = "typo-b", default_value_t = '.')]
-        /// Second typo for cases when we cannot just repeat.
-        typo_b: char,
-    },
-
-    #[command(name = "txt-repeat-reveal", aliases = &["txt-rr", "txt-r="])]
-    RepeatReveal {
-        #[arg(long = "mod")]
-        /// Modified text.
-        modified: Msg,
-
-        #[arg(long = "freq")]
-        /// Frequency of a repeat typo.
-        bit_freq: u16,
-
-        #[command(flatten)]
-        save: SaveArg,
-    },
-}
 
 #[derive(Parser, Debug)]
 pub struct PicArgs {
@@ -180,19 +108,6 @@ pub struct DeltaArg {
 }
 
 #[derive(Parser, Debug)]
-pub struct SaveArg {
-    #[arg(long)]
-    /// If message is not a text, but is a file, then it will be saved to this path.
-    /// Otherwise into default: `file.bin`
-    save: Option<String>,
-}
-impl SaveArg {
-    pub fn clone_inner(&self) -> Option<String> {
-        self.save.clone()
-    }
-}
-
-#[derive(Parser, Debug)]
 pub struct Info {
     #[arg(long = "init", value_delimiter = ',')]
     /// Paths of initial .png
@@ -202,20 +117,20 @@ pub struct Info {
     /// Paths of modified .png
     pub modified_img: Option<Vec<String>>,
 }
-impl Cli {
-    fn check_init_img(initial_img: Option<Vec<String>>) -> Result<Vec<String>> {
+impl Info {
+    fn check_init_img(initial_img: Option<Vec<String>>) -> CliResult<Vec<String>> {
         let Some(initial_img) = initial_img else {
-            return Err(Error::EmptyInit)
+            return Err(CliError::EmptyInit)
         };
         if initial_img.is_empty() {
-            return Err(Error::EmptyInit)
+            return Err(CliError::EmptyInit)
         };
         Ok(initial_img)
     }
 
-    fn check_mod_img(modified_img: Option<Vec<String>>) -> Result<Vec<String>> {
+    fn check_mod_img(modified_img: Option<Vec<String>>) -> CliResult<Vec<String>> {
         let Some(modified_img) = modified_img else {
-            return Err(Error::EmptyModified)
+            return Err(CliError::EmptyModified)
         };
         Ok(modified_img)
     }
@@ -223,10 +138,10 @@ impl Cli {
     fn check_consist_len(
         initial_img: &[String],
         modified_img: &Option<Vec<String>>,
-    ) -> Result<()> {
+    ) -> CliResult<()> {
         if let Some(modified_img) = modified_img {
             if modified_img.len() != initial_img.len() {
-                return Err(Error::InconsistModLen)
+                return Err(CliError::InconsistModLen)
             }
         }
         Ok(())
@@ -234,41 +149,45 @@ impl Cli {
 }
 
 impl PicArgs {
-    fn hide<H>(info: Info, msg: Msg, header: H, method: H) -> Result<()>
+    fn hide<H>(info: Info, msg: Msg, header: H, method: H) -> CliResult<()>
     where
         H: Hider<Cover = (), Stego = RgbImage> + MethodParams,
     {
         let (msg, ty) = msg.into_pair()?;
-        let initial_img = Cli::check_init_img(info.initial_img)?;
-        Cli::check_consist_len(&initial_img, &info.modified_img)?;
+        let initial_img = Info::check_init_img(info.initial_img)?;
+        Info::check_consist_len(&initial_img, &info.modified_img)?;
         let modified_img = ImgPaths::new_any(info.modified_img);
 
         let mut r = &msg[..];
         let mut filler = RngFiller::new(rand::rng());
         let mut src = PayloadSrc::new(&mut r, &mut filler);
         let len = msg.len() as u64;
-        algo::hide_imgs(header, method, &mut src, len, ty, &initial_img, &modified_img)
+        Ok(algo::hide_imgs(
+            header,
+            method,
+            &mut src,
+            len,
+            ty,
+            &initial_img,
+            &modified_img,
+        )?)
     }
 
-    fn wrong_cmd(name: &str) -> Error {
-        Error::Other(format!("The command is not a {name}."))
-    }
-
-    pub fn delta_hide(self) -> Result<()> {
+    pub fn delta_hide(self) -> CliResult<()> {
         let PicCmd::DeltaHide { msg, arg } = self.cmd else {
-            return Err(Self::wrong_cmd("delta hide"))
+            return Err(CliError::WrongCmd("delta hide"))
         };
         let method = Delta::new(arg.bits_per_pixel_chan)?;
         Self::hide(self.info, msg, Delta::header(), method)
     }
 
-    pub fn delta_reveal(self) -> Result<()> {
+    pub fn delta_reveal(self) -> CliResult<()> {
         let PicCmd::DeltaReveal { save } = self.cmd else {
-            return Err(Self::wrong_cmd("delta reveal"))
+            return Err(CliError::WrongCmd("delta reveal"))
         };
-        let initial_img = Cli::check_init_img(self.info.initial_img)?;
-        Cli::check_consist_len(&initial_img, &self.info.modified_img)?;
-        let modified_img = Cli::check_mod_img(self.info.modified_img)?;
+        let initial_img = Info::check_init_img(self.info.initial_img)?;
+        Info::check_consist_len(&initial_img, &self.info.modified_img)?;
+        let modified_img = Info::check_mod_img(self.info.modified_img)?;
 
         let mut msg = vec![];
         let dst = PayloadDst::new(&mut msg);
@@ -278,76 +197,48 @@ impl PicArgs {
             &modified_img,
             dst,
         )?;
-        ty.do_action(msg, save.save)
+        msg::output(ty, msg, save.save)
     }
 
-    pub fn avg_sum_hide(self) -> Result<()> {
+    pub fn avg_sum_hide(self) -> CliResult<()> {
         let PicCmd::AvgSumHide { msg, bits_per_chunk, chunk_size } = self.cmd else {
-            return Err(Self::wrong_cmd("avg sum hide"))
+            return Err(CliError::WrongCmd("avg sum hide"))
         };
         let method = AvgSum::new(bits_per_chunk, chunk_size)?;
         Self::hide(self.info, msg, AvgSum::header(), method)
     }
 
-    pub fn avg_sum_reveal(self) -> Result<()> {
+    pub fn avg_sum_reveal(self) -> CliResult<()> {
         let PicCmd::AvgSumReveal { save } = self.cmd else {
-            return Err(Self::wrong_cmd("avg sum reveal"))
+            return Err(CliError::WrongCmd("avg sum reveal"))
         };
-        let modified_img = Cli::check_mod_img(self.info.modified_img)?;
+        let modified_img = Info::check_mod_img(self.info.modified_img)?;
 
         let mut msg = vec![];
         let dst = PayloadDst::new(&mut msg);
         let ty = algo::reveal_imgs(|_| AvgSum::header(), &modified_img, dst)?;
-        ty.do_action(msg, save.save)
+        msg::output(ty, msg, save.save)
     }
 
-    pub fn less_sign_hide(self) -> Result<()> {
+    pub fn less_sign_hide(self) -> CliResult<()> {
         let PicCmd::LessSignificantHide { msg, bits, gray } = self.cmd else {
-            return Err(Self::wrong_cmd("less significant hide"))
+            return Err(CliError::WrongCmd("less significant hide"))
         };
         let method = LessSign::new(bits, gray)?;
         Self::hide(self.info, msg, LessSign::header(gray), method)
     }
 
-    pub fn less_sign_reveal(self) -> Result<()> {
+    pub fn less_sign_reveal(self) -> CliResult<()> {
         let PicCmd::LessSignificantReveal { save, gray, color } = self.cmd else {
-            return Err(Self::wrong_cmd("less significant reveal"))
+            return Err(CliError::WrongCmd("less significant reveal"))
         };
-        let modified_img = Cli::check_mod_img(self.info.modified_img)?;
+        let modified_img = Info::check_mod_img(self.info.modified_img)?;
 
         let mode = |img: &_| gray || (!color && LessSign::detect_gray(img));
         let mut msg = vec![];
         let dst = PayloadDst::new(&mut msg);
         let ty =
             algo::reveal_imgs(|img| LessSign::header(mode(img)), &modified_img, dst)?;
-        ty.do_action(msg, save.save)
-    }
-}
-
-impl TxtArgs {
-    /// RepeatChar without a header: the payload ends with the end marker.
-    pub fn repeat_hide(self) -> Result<()> {
-        let TxtCmd::RepeatHide { msg, modified, bit_freq, typo_a, typo_b } = self.cmd
-        else {
-            return Err(PicArgs::wrong_cmd("txt repeat hide"))
-        };
-        let (ty, msg) = (msg.ty(), msg.into_bytes()?);
-        let cover = self.init.into_string()?;
-        let method = RepeatChar::new(bit_freq, RepeatConstTypo::new(typo_a, typo_b))?;
-        let mut stego = Vec::with_capacity(cover.len() + msg.len() * 8);
-        let mut filler = RngFiller::new(rand::rng());
-        method.hide_all(&cover, &msg, &mut stego, &mut filler)?;
-        ty.do_action(stego, modified)
-    }
-
-    pub fn repeat_reveal(self) -> Result<()> {
-        let TxtCmd::RepeatReveal { modified, bit_freq, save } = self.cmd else {
-            return Err(PicArgs::wrong_cmd("txt repeat reveal"))
-        };
-        let (cover, stego) = (self.init.into_string()?, modified.into_string()?);
-        let mut msg = vec![];
-        RepeatChar::<RepeatConstTypo>::new(bit_freq, RepeatConstTypo::default())?
-            .reveal_all(&cover, &stego, &mut msg)?;
-        MsgType::File.do_action(msg, save.clone_inner())
+        msg::output(ty, msg, save.save)
     }
 }

@@ -1,42 +1,19 @@
 use crate::MAX_BIT_PER_CHAN;
 use crate::text::MIN_BIT_FREQ;
 use image::ImageError;
-use std::string::FromUtf8Error;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
 #[must_use]
 pub enum Error {
-    #[error(
-        "Empty initial paths, use `--init` cli arg: `--init png_path_0 ... png_path_n`"
-    )]
-    EmptyInit,
-    #[error("Empty modified paths on reveal stage; use `--mod`")]
-    EmptyModified,
-    #[error(
-        "Inconsistent lenght of modified paths, `--modt` arg should have same amount of paths as `--init`"
-    )]
-    InconsistModLen,
     #[error("Image save error: {0}")]
     ImageSave(Box<ImageError>),
     #[error("Image open error ({0}): {1}")]
     ImageOpen(std::path::PathBuf, Box<ImageError>),
-    #[error(
-        "In case of reveal operation you should provide modified paths (with the same len)"
-    )]
-    RevealWithoutModified,
     #[error("Inconsistent image sizes: {0}x{1} & {2}x{3}")]
     ImageInconsistentSize(u32, u32, u32, u32),
-    #[error("Invalid revealed message: {0}")]
-    InvalidMsg(Box<FromUtf8Error>),
-    #[error("File is not a txt: {0}")]
-    InvalidTxtFile(Box<FromUtf8Error>),
     #[error("I/O error: {0}")]
     ErrorIO(std::io::Error),
-    #[error(
-        "Save probelm.\nMost likely the prefix `file:`.\nFile path: \"{1}\".\nThe problem: {0}"
-    )]
-    SaveProblem(std::io::Error, String),
     #[error("Unexpected byte({0}) of msg type")]
     InvalidMsgTypeByte(u8),
     #[error("Header was not readed (img too small)")]
@@ -75,6 +52,7 @@ pub enum Error {
     InvalidAvgSumParams { bits: u8, chunk_size: u8 },
     #[error("Invalid S3 schema: {0}")]
     InvalidS3Schema(&'static str),
+    /// Can be useful for lib user errors
     #[error("{0}")]
     Other(String),
 }
