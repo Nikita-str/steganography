@@ -8,6 +8,7 @@ use crate::keystream::{DATA_STREAM, KeystreamRegistry, Seed};
 use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use crate::png::prelude::*;
 use crate::prelude::*;
+use crate::stats::{BitSeq, raw_stream};
 use crate::stego::{
     Cursor, HideSession, Hider, MethodParams, PlainHeader, RevealSession, Revealer,
 };
@@ -100,8 +101,21 @@ fn less_sign_files(name: &str, n: u32, w: u32, bits: u8, gray: bool) {
     check_revealed(&msg, ty);
 }
 
-/// The number of used images; `None`: capacity exceeded.
+/// Whitened; the number of used images; `None`: capacity exceeded.
 fn hide_mem<H>(header: H, method: H, data: &[u8], imgs: &mut [RgbImage]) -> Option<usize>
+where
+    H: Hider<Cover = (), Stego = RgbImage> + MethodParams,
+{
+    hide_mem_with(header, method, data, imgs, true)
+}
+
+fn hide_mem_with<H>(
+    header: H,
+    method: H,
+    data: &[u8],
+    imgs: &mut [RgbImage],
+    white: bool,
+) -> Option<usize>
 where
     H: Hider<Cover = (), Stego = RgbImage> + MethodParams,
 {
@@ -110,7 +124,10 @@ where
         HideSession::new(&PlainHeader, header, method, MsgType::File, len).unwrap();
     let mut r = data;
     let (mut filler, mut ks) = (StreamFiller::default(), keyed());
-    let mut src = PayloadSrc::new(&mut r, &mut filler).with_whitening(&mut ks);
+    let mut src = PayloadSrc::new(&mut r, &mut filler);
+    if white {
+        src = src.with_whitening(&mut ks);
+    }
     let mut used = 0;
     for img in imgs.iter_mut() {
         used += 1;
@@ -470,4 +487,88 @@ fn test_less_sign_roundtrip() {
     less_sign_files("less_sign_multi", 3, 12, 1, false);
     less_sign_files("less_sign_gray_one", 1, 40, 3, true);
     less_sign_files("less_sign_gray_multi", 3, 12, 2, true);
+}
+
+/// Zero payload of the whole capacity after the header: whitened, the bits the method reads
+/// look random; plain, they are zeros (so the check reads the right bits).
+fn check_white_balance<H>(
+    header: H,
+    method: H,
+    header_slots: u64,
+    raw: impl Fn(&RgbImage) -> Vec<u8>,
+) where
+    H: Hider<Cover = (), Stego = RgbImage> + MethodParams + Copy + std::fmt::Debug,
+{
+    let cover = test_img("sky_01_256.png");
+    let cap = method
+        .capacity_bits(&(), &cover, &Cursor { slot: header_slots })
+        .unwrap();
+    let data = vec![0; (cap / 8) as usize];
+    for white in [true, false] {
+        let mut imgs = [cover.clone()];
+        assert_eq!(hide_mem_with(header, method, &data, &mut imgs, white), Some(1));
+        let raw = raw(&imgs[0]);
+        assert!(raw.len() >= data.len(), "{method:?}");
+        let seq = BitSeq::from_bytes(&raw);
+        match white {
+            true => assert!(seq.max_sigma(64) < 6.0, "{method:?}: {}", seq.max_sigma(64)),
+            false => assert!(raw[..data.len()].iter().all(|b| *b == 0), "{method:?}"),
+        }
+    }
+}
+
+fn raw<R>(header: R) -> impl Fn(&RgbImage) -> Vec<u8>
+where
+    R: Revealer<Cover = (), Stego = RgbImage> + MethodParams,
+{
+    move |img| raw_stream(&PlainHeader, &header, &(), img).unwrap()
+}
+
+#[test]
+fn test_methods_white_balance() {
+    for bits in 1..=MAX_BIT_PER_CHAN {
+        let cover = test_img("sky_01_256.png");
+        let delta_raw = |img: &RgbImage| {
+            raw_stream(&PlainHeader, &Delta::header(), &cover, img).unwrap()
+        };
+        check_white_balance(Delta::header(), Delta::new(bits).unwrap(), 128, delta_raw);
+        for gray in [false, true] {
+            let (header, method) =
+                (LessSign::header(gray), LessSign::new(bits, gray).unwrap());
+            check_white_balance(header, method, 128, raw(header));
+        }
+    }
+    let header_chans =
+        128 / AvgSum::HEADER_BITS as u64 * AvgSum::HEADER_CHUNK_SIZE as u64;
+    for (bits, chunk_size) in [(1, 1), (2, 4), (3, 3), (6, 64)] {
+        let method = AvgSum::new(bits, chunk_size).unwrap();
+        check_white_balance(
+            AvgSum::header(),
+            method,
+            header_chans,
+            raw(AvgSum::header()),
+        );
+    }
+}
+
+/// One keystream through the carriers: the same cover twice with zero data gives different
+/// bits in the second one.
+#[test]
+fn test_white_carriers_differ() {
+    let cover = test_img("sky_01_256.png");
+    let method = LessSign::new(1, false).unwrap();
+    let data = vec![0; cover.len() / 8 * 2 - 64];
+    let mut imgs = [cover.clone(), cover];
+    assert_eq!(hide_mem(LessSign::header(false), method, &data, &mut imgs), Some(2));
+
+    let first =
+        raw_stream(&PlainHeader, &LessSign::header(false), &(), &imgs[0]).unwrap();
+    let mut second = vec![];
+    let mut dst = PayloadDst::new(&mut second);
+    let _ = method
+        .reveal(&(), &imgs[1], &mut Cursor::default(), &mut dst)
+        .unwrap();
+    dst.finish().unwrap();
+    let xor: Vec<_> = first.iter().zip(&second).map(|(a, b)| a ^ b).collect();
+    assert!(BitSeq::from_bytes(&xor).max_sigma(64) < 6.0);
 }

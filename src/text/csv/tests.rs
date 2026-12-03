@@ -1,6 +1,7 @@
 use super::{CsvSepInfo, S3Csv};
 use crate::keystream::{DATA_STREAM, KeystreamRegistry, random_seed};
 use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
+use crate::stats::{BitSeq, raw_stream};
 use crate::stego::{HideSession, PlainHeader, RevealSession};
 use crate::text::price::{FracVariation, PricePostfixInfo};
 use crate::text::s3::{RngMinimal, S3Reader, S3WriterInfo, S3WriterRand};
@@ -563,4 +564,33 @@ fn test_csv_session_id_continues() {
         .map(|id| id[..id.len() - 2].parse().unwrap())
         .collect();
     assert!(prefixes.windows(2).all(|w| w[0] < w[1]), "{prefixes:?}");
+}
+
+/// Zero payload: whitened, the digit bits look random; plain, they are zeros.
+#[test]
+fn test_csv_white_balance() {
+    let types = [S3Type::new_time(TimeFormat::HMS), radix(3), radix(8), konst()];
+    let csv = make_csv(types, &STD_SEP);
+    let (data, seed) = (vec![0; 4096], random_seed());
+    for white in [true, false] {
+        let mut ks = StreamFiller::keyed(&KeystreamRegistry::DEFAULT, &seed, DATA_STREAM);
+        let (mut r, mut filler) = (&data[..], StreamFiller::default());
+        let mut src = PayloadSrc::new(&mut r, &mut filler);
+        if white {
+            src = src.with_whitening(&mut ks);
+        }
+        let len = data.len() as u64;
+        let mut hs =
+            HideSession::new(&PlainHeader, &csv, &csv, MsgType::File, len).unwrap();
+        let mut out = WriterFmt::new(String::new());
+        assert!(hs.next(&mut src, &(), &mut out).unwrap().is_break());
+        let text = out.take_inner();
+
+        let raw = raw_stream(&PlainHeader, &&csv, &(), text.as_str()).unwrap();
+        let raw = &raw[..data.len()];
+        match white {
+            true => assert!(BitSeq::from_bytes(raw).max_sigma(64) < 6.0),
+            false => assert!(raw.iter().all(|b| *b == 0)),
+        }
+    }
 }

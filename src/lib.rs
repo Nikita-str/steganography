@@ -6,6 +6,7 @@ pub mod kdf;
 pub mod keystream;
 mod msg;
 pub mod payload;
+pub mod stats;
 pub mod stego;
 
 pub use error::{Error, Result};

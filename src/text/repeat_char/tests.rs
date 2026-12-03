@@ -4,6 +4,7 @@ use super::*;
 use crate::keystream::{DATA_STREAM, KeystreamRegistry, random_seed};
 use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use crate::prelude::*;
+use crate::stats::{BitSeq, raw_stream};
 use crate::stego::{
     Cursor, Header, HideSession, Hider, MethodParams, PlainHeader, RevealSession,
     Revealer,
@@ -256,6 +257,40 @@ fn test_repeat_char_session() -> Result<()> {
         }
         assert_eq!(s.finish(dst)?, MsgType::File);
         assert_eq!(got, msg);
+    }
+    Ok(())
+}
+
+/// Zero payload: whitened, the chunk bits look random; plain, they are zeros.
+#[test]
+fn test_repeat_char_white_balance() -> Result<()> {
+    let rc = RepeatChar::<RepeatConstTypo>::new(5, typo())?;
+    let cover = INIT.repeat(40);
+    let header_slots = PlainHeader.size_bytes() as u64 * 8;
+    let cap = rc
+        .capacity_bits(&cover, &Vec::new(), &Cursor { slot: header_slots })
+        .unwrap();
+    let data = vec![0; cap as usize / 8 - 1];
+    let seed = random_seed();
+    for white in [true, false] {
+        let mut ks = StreamFiller::keyed(&KeystreamRegistry::DEFAULT, &seed, DATA_STREAM);
+        let (mut r, mut filler) = (&data[..], StreamFiller::default());
+        let mut src = PayloadSrc::new(&mut r, &mut filler);
+        if white {
+            src = src.with_whitening(&mut ks);
+        }
+        let mut s =
+            HideSession::new(&PlainHeader, rc, rc, MsgType::File, data.len() as u64)?;
+        let mut out = vec![];
+        assert!(s.next(&mut src, cover.as_str(), &mut out)?.is_break());
+        let stego = String::from_utf8(out).unwrap();
+
+        let raw = raw_stream(&PlainHeader, &rc, cover.as_str(), stego.as_str())?;
+        let raw = &raw[..data.len()];
+        match white {
+            true => assert!(BitSeq::from_bytes(raw).max_sigma(64) < 6.0),
+            false => assert!(raw.iter().all(|b| *b == 0)),
+        }
     }
     Ok(())
 }

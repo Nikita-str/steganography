@@ -133,7 +133,13 @@ impl<Hd: Header, R: Revealer + MethodParams> RevealSession<Hd, R> {
         let data = match &mut self.data {
             Some(data) => data,
             None => {
-                let header = self.reveal_header(cover, stego, &mut cur)?;
+                let header = reveal_header(
+                    &self.header,
+                    &self.header_method,
+                    cover,
+                    stego,
+                    &mut cur,
+                )?;
                 let len_bits = len_bits(header.len)?;
                 dst.set_limit(len_bits);
                 let method = self.header_method.with_params(&header.params)?;
@@ -163,23 +169,25 @@ impl<Hd: Header, R: Revealer + MethodParams> RevealSession<Hd, R> {
         }
         Ok(data.ty)
     }
+}
 
-    fn reveal_header(
-        &self,
-        cover: &R::Cover,
-        stego: &R::Stego,
-        cur: &mut Cursor,
-    ) -> Result<HeaderData> {
-        let size = self.header.size_bytes();
-        // A buffer: the header size comes from its type.
-        let mut bytes = Vec::with_capacity(size);
-        let mut dst = PayloadDst::new(&mut bytes);
-        dst.set_limit(size as u64 * 8);
-        let flow = self.header_method.reveal(cover, stego, cur, &mut dst)?;
-        dst.finish()?;
-        if flow.is_continue() || bytes.len() != size {
-            return Err(Error::UnreadedHeader)
-        }
-        self.header.decode(&bytes)
+/// Reads the header segment from `cur` (left at the header end).
+pub(crate) fn reveal_header<R: Revealer>(
+    header: &dyn Header,
+    method: &R,
+    cover: &R::Cover,
+    stego: &R::Stego,
+    cur: &mut Cursor,
+) -> Result<HeaderData> {
+    let size = header.size_bytes();
+    // A buffer: the header size comes from its type.
+    let mut bytes = Vec::with_capacity(size);
+    let mut dst = PayloadDst::new(&mut bytes);
+    dst.set_limit(size as u64 * 8);
+    let flow = method.reveal(cover, stego, cur, &mut dst)?;
+    dst.finish()?;
+    if flow.is_continue() || bytes.len() != size {
+        return Err(Error::UnreadedHeader)
     }
+    header.decode(&bytes)
 }

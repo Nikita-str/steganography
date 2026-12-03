@@ -12,6 +12,7 @@ mod traits;
 mod tests;
 
 pub use header::{Header, HeaderData, PlainHeader};
+pub(crate) use session::reveal_header;
 pub use session::{HideSession, RevealSession};
 pub use traits::{
     Cursor, HideReport, Hider, METHOD_PARAMS_LEN, MethodParams, ParamBytes, Revealer,

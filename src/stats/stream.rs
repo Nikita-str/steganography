@@ -1,0 +1,28 @@
+use crate::Result;
+use crate::payload::PayloadDst;
+use crate::stego::{Cursor, Header, MethodParams, Revealer, reveal_header};
+
+pub fn value_hist(values: &[u8]) -> [u64; 256] {
+    let mut hist = [0; 256];
+    values.iter().for_each(|v| hist[*v as usize] += 1);
+    hist
+}
+
+/// The bits the data method (from the header) reads from the header end to the carrier end:
+/// what an analyst who knows the method sees (the payload as is, so whitened or not, then the
+/// padding or the cover). The tail shorter than a byte is dropped.
+pub fn raw_stream<R: Revealer + MethodParams>(
+    header: &dyn Header,
+    header_method: &R,
+    cover: &R::Cover,
+    stego: &R::Stego,
+) -> Result<Vec<u8>> {
+    let mut cur = Cursor::default();
+    let data = reveal_header(header, header_method, cover, stego, &mut cur)?;
+    let method = header_method.with_params(&data.params)?;
+    let mut out = vec![];
+    let mut dst = PayloadDst::new(&mut out);
+    let _ = method.reveal(cover, stego, &mut cur, &mut dst)?;
+    dst.finish()?;
+    Ok(out)
+}
