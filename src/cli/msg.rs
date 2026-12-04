@@ -62,21 +62,21 @@ impl From<OsString> for Msg {
     }
 }
 
-/// Prints a text message, saves a file one (default path: `file.bin`).
-pub fn output(ty: MsgType, msg: Vec<u8>, save: Option<String>) -> CliResult<()> {
+/// Prints a text message, saves a file one or untyped data (default path: `file.bin`).
+pub fn output(ty: Option<MsgType>, msg: Vec<u8>, save: Option<String>) -> CliResult<()> {
     match ty {
-        MsgType::Txt => {
+        Some(MsgType::Txt) => {
             let msg = String::from_utf8(msg)?;
             println!("msg: \"{msg}\"");
         }
-        MsgType::File => {
+        Some(MsgType::File) | None => {
             let save_path = save.unwrap_or("file.bin".to_string());
             if let Err(err) = std::fs::write(&save_path, msg) {
                 return Err(CliError::SaveProblem(err, save_path))
             }
             println!("Done!\nfile saved into \"{save_path}\"");
         }
-        _ => return Err(Error::InvalidMsgTypeByte(ty as u8).into()),
+        Some(ty) => return Err(Error::InvalidMsgTypeByte(ty as u8).into()),
     }
     Ok(())
 }

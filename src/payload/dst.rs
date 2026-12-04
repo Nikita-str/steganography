@@ -3,9 +3,30 @@ use std::ops::ControlFlow;
 
 use super::{Filler, low_mask};
 
+/// A writer that extends the `PayloadDst` limit when it is reached (a variable size header).
+pub(crate) trait GrowSink: Write {
+    /// Bits to add to the limit (all whole bytes are written before); `0` = stop.
+    fn more(&mut self) -> Result<u64>;
+}
+
+enum Out<'a> {
+    Plain(&'a mut dyn Write),
+    Grow(&'a mut dyn GrowSink),
+}
+
+impl Out<'_> {
+    #[inline(always)]
+    fn writer(&mut self) -> &mut dyn Write {
+        match self {
+            Out::Plain(w) => &mut **w,
+            Out::Grow(w) => &mut **w,
+        }
+    }
+}
+
 /// Reveal side: payload bits → bytes, collected in a `u64` word.
 pub struct PayloadDst<'a> {
-    w: &'a mut dyn Write,
+    w: Out<'a>,
     /// The hider's whitening keystream: XORed back.
     white: Option<&'a mut dyn Filler>,
     word: u64,
@@ -17,6 +38,15 @@ pub struct PayloadDst<'a> {
 
 impl<'a> PayloadDst<'a> {
     pub fn new(w: &'a mut dyn Write) -> Self {
+        Self::with_out(Out::Plain(w))
+    }
+
+    /// The limit grows by `sink.more()` each time it is reached.
+    pub(crate) fn growing(sink: &'a mut dyn GrowSink) -> Self {
+        Self::with_out(Out::Grow(sink))
+    }
+
+    fn with_out(w: Out<'a>) -> Self {
         Self {
             w,
             white: None,
@@ -34,7 +64,7 @@ impl<'a> PayloadDst<'a> {
         self
     }
 
-    /// Stop after `bits` more bits: `put` returns `Break` on reaching it.
+    /// Stop after `bits` more bits: `put` returns `Break` on reaching it (unless it grows).
     pub fn set_limit(&mut self, bits: u64) {
         self.left = bits;
     }
@@ -57,10 +87,37 @@ impl<'a> PayloadDst<'a> {
             self.push(bits, n)?;
             return Ok(ControlFlow::Continue(()))
         }
-        let n = self.left as u8;
-        self.left = 0;
-        self.push(bits & low_mask(n), n)?;
-        Ok(ControlFlow::Break(()))
+        self.put_at_limit(bits, n)
+    }
+
+    /// `n >= left`: puts `left` bits, then the rest while the limit grows.
+    #[cold]
+    fn put_at_limit(&mut self, mut bits: u64, mut n: u8) -> Result<ControlFlow<()>> {
+        loop {
+            let k = self.left as u8;
+            self.push(bits & low_mask(k), k)?;
+            (bits, n) = (bits.unbounded_shr(k as u32), n - k);
+            self.left = self.more()?;
+            if self.left == 0 {
+                return Ok(ControlFlow::Break(()))
+            }
+            if (n as u64) < self.left {
+                self.left -= n as u64;
+                self.push(bits, n)?;
+                return Ok(ControlFlow::Continue(()))
+            }
+        }
+    }
+
+    /// Writes the whole bytes to the grow sink and asks it for more bits.
+    fn more(&mut self) -> Result<u64> {
+        let Out::Grow(sink) = &mut self.w else { return Ok(0) };
+        let bytes = self.word_n / 8;
+        sink.write_all(&self.word.to_le_bytes()[..bytes as usize])?;
+        self.word = self.word.unbounded_shr(bytes as u32 * 8);
+        self.word_n -= bytes * 8;
+        self.bytes_written += bytes as u64;
+        sink.more()
     }
 
     /// `put` of `bits`-bit slot values (each `< 2^bits`), up to 64 bits per call; no value is
@@ -97,10 +154,11 @@ impl<'a> PayloadDst<'a> {
     /// Writes the whole bytes and flushes.
     /// # Return
     /// The tail that does not form a byte: `(bits, n < 8)`.
-    pub fn finish(self) -> Result<(u64, u8)> {
+    pub fn finish(mut self) -> Result<(u64, u8)> {
         let bytes = (self.word_n / 8) as usize;
-        self.w.write_all(&self.word.to_le_bytes()[..bytes])?;
-        self.w.flush()?;
+        let w = self.w.writer();
+        w.write_all(&self.word.to_le_bytes()[..bytes])?;
+        w.flush()?;
         let tail_n = self.word_n % 8;
         Ok((self.word.unbounded_shr(bytes as u32 * 8), tail_n))
     }
@@ -117,7 +175,7 @@ impl<'a> PayloadDst<'a> {
             return Ok(())
         }
         self.word |= bits.unbounded_shl(self.word_n as u32);
-        self.w.write_all(&self.word.to_le_bytes())?;
+        self.w.writer().write_all(&self.word.to_le_bytes())?;
         self.bytes_written += 8;
         self.word = bits.unbounded_shr(free as u32);
         self.word_n = n - free;

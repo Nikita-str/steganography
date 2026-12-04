@@ -15,13 +15,12 @@ use std::path::PathBuf;
 
 use image::RgbImage;
 use steganography::MsgType;
+use steganography::header::MainHeader;
 use steganography::keystream::{DATA_STREAM, KeystreamRegistry, random_seed};
 use steganography::payload::{PayloadSrc, StreamFiller};
 use steganography::png::algo::{AvgSum, Delta, LessSign};
 use steganography::stats::{BitSeq, plane_ones, raw_stream, value_hist};
-use steganography::stego::{
-    Cursor, HideSession, Hider, MethodParams, PlainHeader, Revealer,
-};
+use steganography::stego::{Cursor, HideSession, Hider, MethodParams, Revealer};
 use steganography::text::csv::{CsvSepInfo, S3Csv};
 use steganography::text::price::{FracVariation, PricePostfixInfo};
 use steganography::text::s3_rw_ty::{S3CtorsRW, S3Type};
@@ -31,6 +30,7 @@ use steganography::text::{RepeatChar, RepeatConstTypo};
 
 const BLOCK: u64 = 1024;
 const MAX_LAG: u64 = 64;
+/// An upper bound of the header bits (the capacity left for the data).
 const HEADER_BITS: u64 = 16 * 8;
 
 fn root() -> PathBuf {
@@ -66,7 +66,7 @@ fn hide_one<H: Hider + MethodParams>(
     }
     let len = data.len() as u64;
     let mut s =
-        HideSession::new(&PlainHeader, header, method, MsgType::File, len).unwrap();
+        HideSession::new(&MainHeader, header, method, MsgType::File, len).unwrap();
     assert!(s.next(&mut src, cover, stego).unwrap().is_break());
 }
 
@@ -173,7 +173,7 @@ fn raw_of<R>(header: R) -> impl Fn(&RgbImage, &RgbImage) -> Vec<u8>
 where
     R: Revealer<Cover = (), Stego = RgbImage> + MethodParams,
 {
-    move |_, img| raw_stream(&PlainHeader, &header, &(), img).unwrap()
+    move |_, img| raw_stream(&MainHeader, &header, &(), img).unwrap()
 }
 
 fn s3_csv() -> S3Csv<WriterFmt<String>> {
@@ -200,7 +200,7 @@ fn text_cases(dump: &mut Dump) {
             let mut out = vec![];
             hide_one(rc, rc, &data, white, cover.as_str(), &mut out);
             let stego = String::from_utf8(out).unwrap();
-            let raw = raw_stream(&PlainHeader, &rc, cover.as_str(), &stego).unwrap();
+            let raw = raw_stream(&MainHeader, &rc, cover.as_str(), &stego).unwrap();
             dump.bits(&format!("repeat_char_f5/{kind}/{mode}"), &raw[..data.len()]);
         }
 
@@ -209,7 +209,7 @@ fn text_cases(dump: &mut Dump) {
             let mut out = WriterFmt::new(String::new());
             hide_one(&csv, &csv, &data, white, &(), &mut out);
             let stego = out.take_inner();
-            let raw = raw_stream(&PlainHeader, &&csv, &(), stego.as_str()).unwrap();
+            let raw = raw_stream(&MainHeader, &&csv, &(), stego.as_str()).unwrap();
             dump.bits(&format!("s3_id_price_time/{kind}/{mode}"), &raw[..data.len()]);
         }
     }
@@ -220,7 +220,7 @@ fn text_cases(dump: &mut Dump) {
 fn stats_dump() {
     let (mut dump, covers) = (Dump::default(), covers());
     let delta_raw = |cover: &RgbImage, img: &RgbImage| {
-        raw_stream(&PlainHeader, &Delta::header(), cover, img).unwrap()
+        raw_stream(&MainHeader, &Delta::header(), cover, img).unwrap()
     };
     let delta = (Delta::header(), Delta::new(2).unwrap());
     png_cases(&mut dump, &covers, "delta_b2", delta, HEADER_BITS, delta_raw);

@@ -1,7 +1,8 @@
 use std::ops::ControlFlow;
 
-use crate::payload::{Filler, PayloadDst, PayloadSrc};
-use crate::stego::{Cursor, Header, HeaderData, Hider, MethodParams, Revealer};
+use crate::header::{Header, HeaderData, HeaderSink};
+use crate::payload::{Filler, GrowSink, PayloadDst, PayloadSrc};
+use crate::stego::{Cursor, Hider, MethodParams, Revealer};
 use crate::{Error, MsgType, Result};
 
 fn len_bits(len: u64) -> Result<u64> {
@@ -16,7 +17,7 @@ fn len_bits(len: u64) -> Result<u64> {
 pub struct HideSession<H> {
     header_method: H,
     method: H,
-    /// The encoded header until it is written. A buffer: the header size comes from its type.
+    /// The encoded header until it is written. A buffer: the header size depends on the data.
     header: Option<Vec<u8>>,
     len_bits: u64,
 }
@@ -27,21 +28,16 @@ impl<H: Hider + MethodParams> HideSession<H> {
         header: &dyn Header,
         header_method: H,
         method: H,
-        ty: MsgType,
+        ty: impl Into<Option<MsgType>>,
         len: u64,
     ) -> Result<Self> {
         if !method.same_slot_unit(&header_method) {
             return Err(Error::SlotUnitMismatch)
         }
-        let data = HeaderData { len, ty, params: method.to_params() };
-        let mut bytes = vec![0; header.size_bytes()];
-        header.encode(&data, &mut bytes);
-        Ok(Self {
-            header_method,
-            method,
-            header: Some(bytes),
-            len_bits: len_bits(len)?,
-        })
+        let len_bits = len_bits(len)?;
+        let data = HeaderData { len_bits, ty: ty.into(), params: method.to_params() };
+        let bytes = header.to_bytes(&data)?;
+        Ok(Self { header_method, method, header: Some(bytes), len_bits })
     }
 
     /// `Break`: the whole payload is hidden (the rest of this carrier is filled).
@@ -104,7 +100,7 @@ impl<H: Hider + MethodParams> HideSession<H> {
 
 struct DataSegment<R> {
     method: R,
-    ty: MsgType,
+    ty: Option<MsgType>,
     len_bits: u64,
     /// `dst.bits_put()` before the data.
     start: u64,
@@ -140,7 +136,10 @@ impl<Hd: Header, R: Revealer + MethodParams> RevealSession<Hd, R> {
                     stego,
                     &mut cur,
                 )?;
-                let len_bits = len_bits(header.len)?;
+                let len_bits = header.len_bits;
+                if len_bits % 8 != 0 {
+                    return Err(Error::InvalidHeader("the length is not whole bytes"))
+                }
                 dst.set_limit(len_bits);
                 let method = self.header_method.with_params(&header.params)?;
                 if !method.same_slot_unit(&self.header_method) {
@@ -158,7 +157,7 @@ impl<Hd: Header, R: Revealer + MethodParams> RevealSession<Hd, R> {
     }
 
     /// Flushes `dst` and checks that the whole payload is revealed.
-    pub fn finish(self, dst: PayloadDst) -> Result<MsgType> {
+    pub fn finish(self, dst: PayloadDst) -> Result<Option<MsgType>> {
         let Some(data) = self.data else {
             return Err(Error::UnreadedHeader)
         };
@@ -171,7 +170,8 @@ impl<Hd: Header, R: Revealer + MethodParams> RevealSession<Hd, R> {
     }
 }
 
-/// Reads the header segment from `cur` (left at the header end).
+/// Reads the header segment from `cur` (left at the header end) by one `reveal`: the limit
+/// grows while the header needs more bytes, so no bits of a partial chunk are lost.
 pub(crate) fn reveal_header<R: Revealer>(
     header: &dyn Header,
     method: &R,
@@ -179,15 +179,30 @@ pub(crate) fn reveal_header<R: Revealer>(
     stego: &R::Stego,
     cur: &mut Cursor,
 ) -> Result<HeaderData> {
-    let size = header.size_bytes();
-    // A buffer: the header size comes from its type.
-    let mut bytes = Vec::with_capacity(size);
-    let mut dst = PayloadDst::new(&mut bytes);
-    dst.set_limit(size as u64 * 8);
-    let flow = method.reveal(cover, stego, cur, &mut dst)?;
-    dst.finish()?;
-    if flow.is_continue() || bytes.len() != size {
-        return Err(Error::UnreadedHeader)
+    let mut sink = HeaderSink::new(header);
+    let res = reveal_into(&mut sink, method, cover, stego, cur);
+    if let Some(err) = sink.err.take() {
+        return Err(err)
     }
-    header.decode(&bytes)
+    res?;
+    sink.data.ok_or(Error::UnreadedHeader)
+}
+
+fn reveal_into<R: Revealer>(
+    sink: &mut HeaderSink,
+    method: &R,
+    cover: &R::Cover,
+    stego: &R::Stego,
+    cur: &mut Cursor,
+) -> Result<()> {
+    let first = sink.more()?;
+    if first == 0 {
+        return Ok(())
+    }
+    let mut dst = PayloadDst::growing(sink);
+    dst.set_limit(first);
+    // The flow is not needed: `sink.data` is set only at the header end.
+    let _ = method.reveal(cover, stego, cur, &mut dst)?;
+    dst.finish()?;
+    Ok(())
 }

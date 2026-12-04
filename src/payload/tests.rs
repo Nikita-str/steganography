@@ -318,3 +318,63 @@ fn test_stream_filler() {
     let ratio = ones as f64 / total as f64;
     assert!((0.49..0.51).contains(&ratio), "ones ratio {ratio}");
 }
+
+/// Grows the limit by `steps` (bits), records the bytes seen at each `more`.
+struct StepSink {
+    bytes: Vec<u8>,
+    steps: std::vec::IntoIter<u64>,
+    seen: Vec<usize>,
+}
+impl std::io::Write for StepSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+impl GrowSink for StepSink {
+    fn more(&mut self) -> std::io::Result<u64> {
+        self.seen.push(self.bytes.len());
+        Ok(self.steps.next().unwrap_or(0))
+    }
+}
+
+/// A put across the limit keeps its bits past it while the limit grows; `more` sees all the
+/// whole bytes before it.
+#[test]
+fn test_dst_growing_limit() {
+    let mut rng = rand::rng();
+    for _ in 0..300 {
+        let steps: Vec<u64> = (0..rng.random_range(0..5))
+            .map(|_| rng.random_range(1..20) * 8)
+            .collect();
+        let mut ends = vec![1];
+        for s in &steps {
+            ends.push(ends.last().unwrap() + *s as usize / 8);
+        }
+        let total = *ends.last().unwrap();
+        let mut data = vec![0; total + 20];
+        rng.fill_bytes(&mut data);
+
+        let steps = steps.into_iter();
+        let mut sink = StepSink { bytes: vec![], steps, seen: vec![] };
+        let mut dst = PayloadDst::growing(&mut sink);
+        dst.set_limit(8);
+        let (mut r, mut filler) = (&data[..], ZeroFiller);
+        let mut src = PayloadSrc::new(&mut r, &mut filler);
+        loop {
+            let n = rng.random_range(1..=64);
+            let (bits, _) = src.take(n).unwrap();
+            if dst.put(bits, n).unwrap().is_break() {
+                break
+            }
+        }
+        assert_eq!(dst.bits_put(), total as u64 * 8);
+        dst.finish().unwrap();
+        assert_eq!(sink.bytes, data[..total]);
+        assert_eq!(sink.seen, ends);
+    }
+}

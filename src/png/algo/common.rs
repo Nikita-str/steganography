@@ -1,13 +1,12 @@
 use image::RgbImage;
 
+use crate::header::MainHeader;
 use crate::payload::{PayloadDst, PayloadSrc};
 use crate::png::prelude::*;
 use crate::prelude::*;
-use crate::stego::{
-    HideSession, Hider, MethodParams, PlainHeader, RevealSession, Revealer,
-};
+use crate::stego::{HideSession, Hider, MethodParams, RevealSession, Revealer};
 
-/// Hides `len` bytes of `src` into the images (plain header in the first one); saves each
+/// Hides `len` bytes of `src` into the images (the header in the first one); saves each
 /// used image.
 pub fn hide_imgs<H>(
     header_method: H,
@@ -21,7 +20,7 @@ pub fn hide_imgs<H>(
 where
     H: Hider<Cover = (), Stego = RgbImage> + MethodParams,
 {
-    let mut session = HideSession::new(&PlainHeader, header_method, method, ty, len)?;
+    let mut session = HideSession::new(&MainHeader, header_method, method, ty, len)?;
     for (index, path) in initial_img.iter().enumerate() {
         let mut img = Img::open_img(path)?;
         let flow = session.next(src, &(), &mut img.img)?;
@@ -38,7 +37,7 @@ pub fn reveal_imgs<R>(
     header_method: impl FnMut(&RgbImage) -> R,
     modified_img: &[String],
     dst: PayloadDst,
-) -> Result<MsgType>
+) -> Result<Option<MsgType>>
 where
     R: Revealer<Cover = (), Stego = RgbImage> + MethodParams,
 {
@@ -52,7 +51,7 @@ pub fn reveal_imgs_with_covers<R>(
     initial_img: &[String],
     modified_img: &[String],
     dst: PayloadDst,
-) -> Result<MsgType>
+) -> Result<Option<MsgType>>
 where
     R: Revealer<Cover = RgbImage, Stego = RgbImage> + MethodParams + Clone,
 {
@@ -65,7 +64,7 @@ fn reveal_carriers<R>(
     mut header_method: impl FnMut(&RgbImage) -> R,
     carriers: impl Iterator<Item = Result<(R::Cover, RgbImage)>>,
     mut dst: PayloadDst,
-) -> Result<MsgType>
+) -> Result<Option<MsgType>>
 where
     R: Revealer<Stego = RgbImage> + MethodParams,
     R::Cover: Sized,
@@ -74,7 +73,7 @@ where
     for carrier in carriers {
         let (cover, img) = carrier?;
         let session = session
-            .get_or_insert_with(|| RevealSession::new(PlainHeader, header_method(&img)));
+            .get_or_insert_with(|| RevealSession::new(MainHeader, header_method(&img)));
         if session.next(&mut dst, &cover, &img)?.is_break() {
             break
         }

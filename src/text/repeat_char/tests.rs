@@ -1,14 +1,12 @@
 use rand::{Rng, RngExt};
 
 use super::*;
+use crate::header::{Header, MainHeader};
 use crate::keystream::{DATA_STREAM, KeystreamRegistry, random_seed};
 use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use crate::prelude::*;
 use crate::stats::{BitSeq, raw_stream};
-use crate::stego::{
-    Cursor, Header, HideSession, Hider, MethodParams, PlainHeader, RevealSession,
-    Revealer,
-};
+use crate::stego::{Cursor, HideSession, Hider, MethodParams, RevealSession, Revealer};
 
 const INIT: &str = "\
 Наказанный сынок не успел подрасти\n\
@@ -205,7 +203,7 @@ fn test_repeat_char_params() -> Result<()> {
     Ok(())
 }
 
-/// `PlainHeader` + whitened data over several texts, stego `dyn Write`
+/// `MainHeader` + whitened data over several texts, stego `dyn Write`
 /// (the header and the data share `bit_freq`).
 #[test]
 fn test_repeat_char_session() -> Result<()> {
@@ -213,7 +211,7 @@ fn test_repeat_char_session() -> Result<()> {
     for _ in 0..20 {
         let bit_freq = rng.random_range(MIN_BIT_FREQ..12);
         let rc = RepeatChar::<RepeatConstTypo>::new(bit_freq, typo())?;
-        let header_chars = PlainHeader.size_bytes() * 8 * bit_freq as usize;
+        let header_chars = MainHeader.max_size() * 8 * bit_freq as usize;
         let covers: Vec<String> = (0..4)
             .map(|i| {
                 let extra = rng.random_range(0..3 * bit_freq as usize);
@@ -225,7 +223,7 @@ fn test_repeat_char_session() -> Result<()> {
             .iter()
             .map(|c| rc.capacity_bits(c, &std::io::sink(), &Cursor::default()).unwrap())
             .sum::<u64>()
-            - PlainHeader.size_bytes() as u64 * 8;
+            - MainHeader.max_size() as u64 * 8;
         let mut msg = vec![0; rng.random_range(0..=cap as usize / 8)];
         rng.fill_bytes(&mut msg);
 
@@ -235,7 +233,7 @@ fn test_repeat_char_session() -> Result<()> {
         let (mut r, mut filler, mut ks) = (&msg[..], StreamFiller::default(), keyed());
         let mut src = PayloadSrc::new(&mut r, &mut filler).with_whitening(&mut ks);
         let len = msg.len() as u64;
-        let mut s = HideSession::new(&PlainHeader, rc, rc, MsgType::File, len)?;
+        let mut s = HideSession::new(&MainHeader, rc, rc, MsgType::File, len)?;
         let mut stegos = vec![];
         for cover in &covers {
             let mut out = vec![];
@@ -249,13 +247,13 @@ fn test_repeat_char_session() -> Result<()> {
 
         let (mut got, mut ks) = (vec![], keyed());
         let mut dst = PayloadDst::new(&mut got).with_whitening(&mut ks);
-        let mut s = RevealSession::new(PlainHeader, rc);
+        let mut s = RevealSession::new(MainHeader, rc);
         for (cover, stego) in covers.iter().zip(&stegos) {
             if s.next(&mut dst, cover.as_str(), stego.as_str())?.is_break() {
                 break
             }
         }
-        assert_eq!(s.finish(dst)?, MsgType::File);
+        assert_eq!(s.finish(dst)?, Some(MsgType::File));
         assert_eq!(got, msg);
     }
     Ok(())
@@ -266,7 +264,7 @@ fn test_repeat_char_session() -> Result<()> {
 fn test_repeat_char_white_balance() -> Result<()> {
     let rc = RepeatChar::<RepeatConstTypo>::new(5, typo())?;
     let cover = INIT.repeat(40);
-    let header_slots = PlainHeader.size_bytes() as u64 * 8;
+    let header_slots = MainHeader.max_size() as u64 * 8;
     let cap = rc
         .capacity_bits(&cover, &Vec::new(), &Cursor { slot: header_slots })
         .unwrap();
@@ -280,12 +278,12 @@ fn test_repeat_char_white_balance() -> Result<()> {
             src = src.with_whitening(&mut ks);
         }
         let mut s =
-            HideSession::new(&PlainHeader, rc, rc, MsgType::File, data.len() as u64)?;
+            HideSession::new(&MainHeader, rc, rc, MsgType::File, data.len() as u64)?;
         let mut out = vec![];
         assert!(s.next(&mut src, cover.as_str(), &mut out)?.is_break());
         let stego = String::from_utf8(out).unwrap();
 
-        let raw = raw_stream(&PlainHeader, &rc, cover.as_str(), stego.as_str())?;
+        let raw = raw_stream(&MainHeader, &rc, cover.as_str(), stego.as_str())?;
         let raw = &raw[..data.len()];
         match white {
             true => assert!(BitSeq::from_bytes(raw).max_sigma(64) < 6.0),

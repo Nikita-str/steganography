@@ -4,14 +4,13 @@ use image::{Rgb, RgbImage};
 use rand::{Rng, RngExt};
 
 use super::*;
+use crate::header::{Header, HeaderData, MainHeader};
 use crate::keystream::{DATA_STREAM, KeystreamRegistry, Seed};
 use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use crate::png::prelude::*;
 use crate::prelude::*;
 use crate::stats::{BitSeq, raw_stream};
-use crate::stego::{
-    Cursor, HideSession, Hider, MethodParams, PlainHeader, RevealSession, Revealer,
-};
+use crate::stego::{Cursor, HideSession, Hider, MethodParams, RevealSession, Revealer};
 
 const MSG: &[u8] = b"Roundtrip message for the png methods: 0123456789!";
 /// The in-memory roundtrips are whitened, the file ones are plain.
@@ -70,8 +69,8 @@ where
     (inputs, outputs)
 }
 
-fn check_revealed(msg: &[u8], ty: Result<MsgType>) {
-    assert_eq!(ty.unwrap(), MsgType::Txt);
+fn check_revealed(msg: &[u8], ty: Result<Option<MsgType>>) {
+    assert_eq!(ty.unwrap(), Some(MsgType::Txt));
     assert_eq!(msg, MSG);
 }
 
@@ -121,7 +120,7 @@ where
 {
     let len = data.len() as u64;
     let mut s =
-        HideSession::new(&PlainHeader, header, method, MsgType::File, len).unwrap();
+        HideSession::new(&MainHeader, header, method, MsgType::File, len).unwrap();
     let mut r = data;
     let (mut filler, mut ks) = (StreamFiller::default(), keyed());
     let mut src = PayloadSrc::new(&mut r, &mut filler);
@@ -149,13 +148,13 @@ where
 {
     let (mut out, mut ks) = (vec![], keyed());
     let mut dst = PayloadDst::new(&mut out).with_whitening(&mut ks);
-    let mut s = RevealSession::new(PlainHeader, header);
+    let mut s = RevealSession::new(MainHeader, header);
     for (cover, img) in covers.iter().zip(imgs) {
         if s.next(&mut dst, cover, img).unwrap().is_break() {
             break
         }
     }
-    assert_eq!(s.finish(dst).unwrap(), MsgType::File);
+    assert_eq!(s.finish(dst).unwrap(), Some(MsgType::File));
     out
 }
 
@@ -251,14 +250,20 @@ fn check_avg_sum_chunks(a: &[u8], b: &[u8], chunk_size: u8, bits: u8) {
 #[test]
 fn test_avg_sum_random_in_memory() {
     let mut rng = rand::rng();
-    let header_chans =
-        16 * 8 / AvgSum::HEADER_BITS as usize * AvgSum::HEADER_CHUNK_SIZE as usize;
     for _ in 0..300 {
         let bits = rng.random_range(1..=AvgSum::MAX_BITS);
         let chunk_size = rng.random_range(1..=AvgSum::MAX_CHUNK_SIZE);
         let (data, mut imgs) = random_case(&mut rng, true);
         let orig = imgs.clone();
         let method = AvgSum::new(bits, chunk_size).unwrap();
+        let header = HeaderData {
+            len_bits: data.len() as u64 * 8,
+            ty: Some(MsgType::File),
+            params: method.to_params(),
+        };
+        let header_bits = MainHeader.to_bytes(&header).unwrap().len() * 8;
+        let header_chans = header_bits.div_ceil(AvgSum::HEADER_BITS as usize)
+            * AvgSum::HEADER_CHUNK_SIZE as usize;
         let Some(used) = hide_mem(AvgSum::header(), method, &data, &mut imgs) else {
             continue
         };
@@ -304,7 +309,7 @@ fn assert_balanced(up: usize, total: usize) {
 #[test]
 fn test_delta_direction_unbiased() {
     let cover = test_img("sky_01_256.png");
-    let header_chans = 16 * 8 / Delta::HEADER_BITS as usize;
+    let header_chans = MainHeader.max_size() * 8 / Delta::HEADER_BITS as usize;
     let bits = 2;
     let data = random_data((cover.len() - header_chans) * bits as usize / 8);
     let mut imgs = [cover.clone()];
@@ -327,8 +332,8 @@ fn test_delta_direction_unbiased() {
 #[test]
 fn test_avg_sum_direction_unbiased() {
     let cover = test_img("sky_10b_512.png");
-    let header_chans =
-        16 * 8 / AvgSum::HEADER_BITS as usize * AvgSum::HEADER_CHUNK_SIZE as usize;
+    let header_chans = MainHeader.max_size() * 8 / AvgSum::HEADER_BITS as usize
+        * AvgSum::HEADER_CHUNK_SIZE as usize;
     let (bits, chunk_size) = (4, 4);
     let chunks = (cover.len() - header_chans) / chunk_size;
     let data = random_data(chunks * bits / 8);
@@ -382,7 +387,7 @@ fn test_less_sign_params() {
     assert!(matches!(LessSign::from_params(&params), Err(Error::InvalidHeader(_))));
 
     let res = HideSession::new(
-        &PlainHeader,
+        &MainHeader,
         LessSign::header(true),
         LessSign::header(false),
         MsgType::Txt,
@@ -521,7 +526,7 @@ fn raw<R>(header: R) -> impl Fn(&RgbImage) -> Vec<u8>
 where
     R: Revealer<Cover = (), Stego = RgbImage> + MethodParams,
 {
-    move |img| raw_stream(&PlainHeader, &header, &(), img).unwrap()
+    move |img| raw_stream(&MainHeader, &header, &(), img).unwrap()
 }
 
 #[test]
@@ -529,7 +534,7 @@ fn test_methods_white_balance() {
     for bits in 1..=MAX_BIT_PER_CHAN {
         let cover = test_img("sky_01_256.png");
         let delta_raw = |img: &RgbImage| {
-            raw_stream(&PlainHeader, &Delta::header(), &cover, img).unwrap()
+            raw_stream(&MainHeader, &Delta::header(), &cover, img).unwrap()
         };
         check_white_balance(Delta::header(), Delta::new(bits).unwrap(), 128, delta_raw);
         for gray in [false, true] {
@@ -561,8 +566,7 @@ fn test_white_carriers_differ() {
     let mut imgs = [cover.clone(), cover];
     assert_eq!(hide_mem(LessSign::header(false), method, &data, &mut imgs), Some(2));
 
-    let first =
-        raw_stream(&PlainHeader, &LessSign::header(false), &(), &imgs[0]).unwrap();
+    let first = raw_stream(&MainHeader, &LessSign::header(false), &(), &imgs[0]).unwrap();
     let mut second = vec![];
     let mut dst = PayloadDst::new(&mut second);
     let _ = method

@@ -12,6 +12,7 @@ mod src;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use dst::GrowSink;
 pub use dst::PayloadDst;
 pub use filler::{Filler, StreamFiller, ZeroFiller};
 pub use src::{PayloadSrc, RandPool};

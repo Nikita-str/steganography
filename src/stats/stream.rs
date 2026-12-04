@@ -1,6 +1,7 @@
 use crate::Result;
+use crate::header::Header;
 use crate::payload::PayloadDst;
-use crate::stego::{Cursor, Header, MethodParams, Revealer, reveal_header};
+use crate::stego::{Cursor, MethodParams, Revealer, reveal_header};
 
 pub fn value_hist(values: &[u8]) -> [u64; 256] {
     let mut hist = [0; 256];

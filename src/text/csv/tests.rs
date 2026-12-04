@@ -1,8 +1,9 @@
 use super::{CsvSepInfo, S3Csv};
+use crate::header::MainHeader;
 use crate::keystream::{DATA_STREAM, KeystreamRegistry, random_seed};
 use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use crate::stats::{BitSeq, raw_stream};
-use crate::stego::{HideSession, PlainHeader, RevealSession};
+use crate::stego::{HideSession, RevealSession};
 use crate::text::price::{FracVariation, PricePostfixInfo};
 use crate::text::s3::{RngMinimal, S3Reader, S3WriterInfo, S3WriterRand};
 use crate::text::s3_rw_ty::{
@@ -507,7 +508,7 @@ fn test_csv_reveal_invalid_text() {
     assert!(csv_reveal(&csv, "").unwrap().is_empty());
 }
 
-/// `HideSession` / `RevealSession` + `PlainHeader`: the exact length, segments inside a record;
+/// `HideSession` / `RevealSession` + `MainHeader`: the exact length, segments inside a record;
 /// whitened data (the last digit of a chunk takes the hider randomness).
 #[test]
 fn test_csv_session() {
@@ -530,7 +531,7 @@ fn test_csv_session() {
             let mut src = PayloadSrc::new(&mut r, &mut filler).with_whitening(&mut ks);
             let mut out = WriterFmt::new(String::new());
             let mut hs =
-                HideSession::new(&PlainHeader, &csv, &csv, MsgType::File, n as u64)
+                HideSession::new(&MainHeader, &csv, &csv, MsgType::File, n as u64)
                     .unwrap();
             assert!(hs.next(&mut src, &(), &mut out).unwrap().is_break());
             hs.finish(&mut src).unwrap();
@@ -538,9 +539,9 @@ fn test_csv_session() {
 
             let (mut got, mut ks) = (vec![], keyed());
             let mut dst = PayloadDst::new(&mut got).with_whitening(&mut ks);
-            let mut rs = RevealSession::new(PlainHeader, &csv);
+            let mut rs = RevealSession::new(MainHeader, &csv);
             assert!(rs.next(&mut dst, &(), &text).unwrap().is_break());
-            assert_eq!(rs.finish(dst).unwrap(), MsgType::File);
+            assert_eq!(rs.finish(dst).unwrap(), Some(MsgType::File));
             assert_eq!(got, data, "n={n}");
         }
     }
@@ -555,7 +556,7 @@ fn test_csv_session_id_continues() {
     let mut r = &data[..];
     let mut src = PayloadSrc::new(&mut r, &mut filler);
     let mut out = WriterFmt::new(String::new());
-    let mut hs = HideSession::new(&PlainHeader, &csv, &csv, MsgType::Txt, 64).unwrap();
+    let mut hs = HideSession::new(&MainHeader, &csv, &csv, MsgType::Txt, 64).unwrap();
     assert!(hs.next(&mut src, &(), &mut out).unwrap().is_break());
 
     let prefixes: Vec<u64> = out
@@ -581,12 +582,12 @@ fn test_csv_white_balance() {
         }
         let len = data.len() as u64;
         let mut hs =
-            HideSession::new(&PlainHeader, &csv, &csv, MsgType::File, len).unwrap();
+            HideSession::new(&MainHeader, &csv, &csv, MsgType::File, len).unwrap();
         let mut out = WriterFmt::new(String::new());
         assert!(hs.next(&mut src, &(), &mut out).unwrap().is_break());
         let text = out.take_inner();
 
-        let raw = raw_stream(&PlainHeader, &&csv, &(), text.as_str()).unwrap();
+        let raw = raw_stream(&MainHeader, &&csv, &(), text.as_str()).unwrap();
         let raw = &raw[..data.len()];
         match white {
             true => assert!(BitSeq::from_bytes(raw).max_sigma(64) < 6.0),

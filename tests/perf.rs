@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use image::{Rgb, RgbImage};
 use rand::Rng;
+use steganography::header::MainHeader;
 use steganography::kdf::{Argon2Kdf, Kdf};
 use steganography::keystream::{KeystreamRegistry, RngStream};
 use steganography::payload::{Filler, PayloadDst, PayloadSrc, StreamFiller, ZeroFiller};
@@ -17,9 +18,7 @@ use steganography::png::ImgPaths;
 use steganography::png::algo::{
     AvgSum, Delta, LessSign, hide_imgs, reveal_imgs, reveal_imgs_with_covers,
 };
-use steganography::stego::{
-    HideSession, Hider, MethodParams, PlainHeader, RevealSession, Revealer,
-};
+use steganography::stego::{HideSession, Hider, MethodParams, RevealSession, Revealer};
 use steganography::text::csv::{CsvSepInfo, S3Csv};
 use steganography::text::price::{FracVariation, PricePostfixInfo};
 use steganography::text::s3_rw_ty::{S3CtorsRW, S3Type};
@@ -212,9 +211,9 @@ fn perf_png() {
 
     let inits = || vec![input.clone()];
     let mods = || vec![output.clone()];
-    let reveal = |f: &dyn Fn(PayloadDst) -> Result<MsgType>| {
+    let reveal = |f: &dyn Fn(PayloadDst) -> Result<Option<MsgType>>| {
         let mut got = vec![];
-        assert_eq!(f(PayloadDst::new(&mut got)).unwrap(), MsgType::Txt);
+        assert_eq!(f(PayloadDst::new(&mut got)).unwrap(), Some(MsgType::Txt));
         got
     };
 
@@ -263,8 +262,7 @@ where
     H: Hider<Cover = (), Stego = RgbImage> + MethodParams,
 {
     let len = msg.len() as u64;
-    let mut s =
-        HideSession::new(&PlainHeader, header, method, MsgType::Txt, len).unwrap();
+    let mut s = HideSession::new(&MainHeader, header, method, MsgType::Txt, len).unwrap();
     let mut r = msg;
     let mut filler = StreamFiller::default();
     let mut src = PayloadSrc::new(&mut r, &mut filler);
@@ -279,9 +277,9 @@ where
 {
     let mut got = vec![];
     let mut dst = PayloadDst::new(&mut got);
-    let mut s = RevealSession::new(PlainHeader, header);
+    let mut s = RevealSession::new(MainHeader, header);
     assert!(s.next(&mut dst, cover, img).unwrap().is_break());
-    assert_eq!(s.finish(dst).unwrap(), MsgType::Txt);
+    assert_eq!(s.finish(dst).unwrap(), Some(MsgType::Txt));
     got
 }
 

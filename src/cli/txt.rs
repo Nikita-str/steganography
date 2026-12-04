@@ -68,7 +68,7 @@ impl TxtArgs {
         let mut stego = Vec::with_capacity(cover.len() + msg.len() * 8);
         let mut rng = StreamFiller::default();
         method.hide_all(&cover, &msg, &mut stego, &mut rng)?;
-        msg::output(ty, stego, modified)
+        msg::output(Some(ty), stego, modified)
     }
 
     pub fn repeat_reveal(self) -> CliResult<()> {
@@ -79,6 +79,6 @@ impl TxtArgs {
         let mut msg = vec![];
         RepeatChar::<RepeatConstTypo>::new(bit_freq, RepeatConstTypo::default())?
             .reveal_all(&cover, &stego, &mut msg)?;
-        msg::output(MsgType::File, msg, save.save)
+        msg::output(Some(MsgType::File), msg, save.save)
     }
 }

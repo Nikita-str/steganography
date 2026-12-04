@@ -2,6 +2,7 @@ pub mod png;
 pub mod text;
 
 mod error;
+pub mod header;
 pub mod kdf;
 pub mod keystream;
 mod msg;
