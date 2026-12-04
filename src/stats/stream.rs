@@ -8,6 +8,15 @@ pub fn value_hist(values: &[u8]) -> [u64; 256] {
     hist
 }
 
+/// Ones ratio of each bit plane (bit 0 = the low bit).
+pub fn plane_ones(values: &[u8]) -> [f64; 8] {
+    let mut ones = [0u64; 8];
+    for v in values {
+        (0..8).for_each(|k| ones[k] += (v >> k & 1) as u64);
+    }
+    ones.map(|n| n as f64 / values.len() as f64)
+}
+
 /// The bits the data method (from the header) reads from the header end to the carrier end:
 /// what an analyst who knows the method sees (the payload as is, so whitened or not, then the
 /// padding or the cover). The tail shorter than a byte is dropped.

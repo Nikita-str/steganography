@@ -1,11 +1,14 @@
 //! Distributions for plots, ignored by default:
 //! `cargo test --release --test stats -- --ignored --nocapture`, then
 //! `python tests/out/plot_stats.py`.
-//! Output: `tests/out/stats.csv` (`case,kind,x,y`; case = `method/payload/mode`), overwritten.
+//! Output (overwritten): `tests/out/stats.csv` (`case,kind,x,y`; case = `method/payload/mode`,
+//! a PNG method is `name@cover`); the stego images `tests/out/stats_imgs/<method>/` (`cover.png`,
+//! `<payload>_<mode>.png`) for the bit plane pictures.
+//! Covers: `tests/imgs/sky_02_512.png` (noisy) and `tests/out/test_pic_01.png` (local, if any).
 //! Payload `zero` / `text` (a real text, so a plain one has its byte structure), mode `plain` /
 //! `white`. Kinds: `byte_bit` (ones ratio per bit index in a byte), `block_ones` (ones per
 //! 1024-bit block), `autocorr` (lag 1..=64), PNG only: `hist_cover`, `hist_stego` (channel
-//! values), `diff` (stego - cover).
+//! values), `diff` (stego - cover), `plane_cover`, `plane_stego` (ones ratio per bit plane).
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -15,7 +18,7 @@ use steganography::MsgType;
 use steganography::keystream::{DATA_STREAM, KeystreamRegistry, random_seed};
 use steganography::payload::{PayloadSrc, StreamFiller};
 use steganography::png::algo::{AvgSum, Delta, LessSign};
-use steganography::stats::{BitSeq, raw_stream, value_hist};
+use steganography::stats::{BitSeq, plane_ones, raw_stream, value_hist};
 use steganography::stego::{
     Cursor, HideSession, Hider, MethodParams, PlainHeader, Revealer,
 };
@@ -105,6 +108,9 @@ impl Dump {
         }
         let diff = diff.into_iter().enumerate().filter(|(_, n)| *n > 0);
         self.rows(case, "diff", diff.map(|(d, n)| (d as f64 - 255.0, n as f64)));
+        let planes = |img: &RgbImage| plane_ones(img.as_raw()).into_iter().enumerate();
+        self.rows(case, "plane_cover", planes(cover).map(|(k, r)| (k as f64, r)));
+        self.rows(case, "plane_stego", planes(stego).map(|(k, r)| (k as f64, r)));
     }
 
     fn save(self) {
@@ -118,9 +124,22 @@ impl Dump {
 const MODES: [(&str, bool); 2] = [("plain", false), ("white", true)];
 const PAYLOADS: [&str; 2] = ["zero", "text"];
 
-/// The payload fills the image after the header.
+/// `(name, image)`; the second one is local (not in git), skipped if missing.
+fn covers() -> Vec<(&'static str, RgbImage)> {
+    let paths = [("sky_02", "imgs/sky_02_512.png"), ("pic_01", "out/test_pic_01.png")];
+    let open =
+        |(name, path): (_, &str)| Some((name, image::open(root().join(path)).ok()?));
+    paths
+        .into_iter()
+        .filter_map(open)
+        .map(|(n, img)| (n, img.to_rgb8()))
+        .collect()
+}
+
+/// The payload fills each cover after the header.
 fn png_cases<H>(
     dump: &mut Dump,
+    covers: &[(&str, RgbImage)],
     name: &str,
     (header, method): (H, H),
     header_slots: u64,
@@ -128,18 +147,24 @@ fn png_cases<H>(
 ) where
     H: Hider<Cover = (), Stego = RgbImage> + MethodParams + Copy,
 {
-    let cover = image::open(root().join("imgs/sky_02_512.png")).unwrap().to_rgb8();
-    let cap = method
-        .capacity_bits(&(), &cover, &Cursor { slot: header_slots })
-        .unwrap();
-    for kind in PAYLOADS {
-        let data = payload(kind, cap as usize / 8);
-        for (mode, white) in MODES {
-            let mut stego = cover.clone();
-            hide_one(header, method, &data, white, &(), &mut stego);
-            let case = format!("{name}/{kind}/{mode}");
-            dump.bits(&case, &raw(&cover, &stego)[..data.len()]);
-            dump.imgs(&case, &cover, &stego);
+    for (cover_name, cover) in covers {
+        let name = format!("{name}@{cover_name}");
+        let dir = root().join("out/stats_imgs").join(&name);
+        std::fs::create_dir_all(&dir).unwrap();
+        cover.save(dir.join("cover.png")).unwrap();
+        let cap = method
+            .capacity_bits(&(), cover, &Cursor { slot: header_slots })
+            .unwrap();
+        for kind in PAYLOADS {
+            let data = payload(kind, cap as usize / 8);
+            for (mode, white) in MODES {
+                let mut stego = cover.clone();
+                hide_one(header, method, &data, white, &(), &mut stego);
+                let case = format!("{name}/{kind}/{mode}");
+                dump.bits(&case, &raw(cover, &stego)[..data.len()]);
+                dump.imgs(&case, cover, &stego);
+                stego.save(dir.join(format!("{kind}_{mode}.png"))).unwrap();
+            }
         }
     }
 }
@@ -193,23 +218,24 @@ fn text_cases(dump: &mut Dump) {
 #[test]
 #[ignore]
 fn stats_dump() {
-    let mut dump = Dump::default();
+    let (mut dump, covers) = (Dump::default(), covers());
     let delta_raw = |cover: &RgbImage, img: &RgbImage| {
         raw_stream(&PlainHeader, &Delta::header(), cover, img).unwrap()
     };
     let delta = (Delta::header(), Delta::new(2).unwrap());
-    png_cases(&mut dump, "delta_b2", delta, HEADER_BITS, delta_raw);
+    png_cases(&mut dump, &covers, "delta_b2", delta, HEADER_BITS, delta_raw);
 
     let avg_sum = (AvgSum::header(), AvgSum::new(2, 4).unwrap());
     let slots =
         HEADER_BITS / AvgSum::HEADER_BITS as u64 * AvgSum::HEADER_CHUNK_SIZE as u64;
-    png_cases(&mut dump, "avg_sum_b2_c4", avg_sum, slots, raw_of(AvgSum::header()));
+    let raw = raw_of(AvgSum::header());
+    png_cases(&mut dump, &covers, "avg_sum_b2_c4", avg_sum, slots, raw);
 
     for (name, gray, bits) in [("less_sign_b1", false, 1), ("less_sign_b2_gray", true, 2)]
     {
         let less_sign = (LessSign::header(gray), LessSign::new(bits, gray).unwrap());
         let raw = raw_of(LessSign::header(gray));
-        png_cases(&mut dump, name, less_sign, HEADER_BITS, raw);
+        png_cases(&mut dump, &covers, name, less_sign, HEADER_BITS, raw);
     }
 
     text_cases(&mut dump);

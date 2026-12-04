@@ -61,6 +61,12 @@ fn test_bit_seq_random_and_period() {
 }
 
 #[test]
+fn test_plane_ones() {
+    let ones = plane_ones(&[0b1000_0001, 0b0000_0011, 0, 0xFF]);
+    assert_eq!(ones, [0.75, 0.5, 0.25, 0.25, 0.25, 0.25, 0.25, 0.5]);
+}
+
+#[test]
 fn test_value_hist() {
     let hist = value_hist(&[0, 5, 5, 255]);
     assert_eq!((hist[0], hist[5], hist[255], hist.iter().sum::<u64>()), (1, 2, 1, 4));
