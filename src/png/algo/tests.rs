@@ -259,7 +259,7 @@ fn test_avg_sum_random_in_memory() {
         let header = HeaderData {
             len_bits: data.len() as u64 * 8,
             ty: Some(MsgType::File),
-            params: method.to_params(),
+            params: method.to_params().unwrap(),
         };
         let header_bits = MainHeader.to_bytes(&header).unwrap().len() * 8;
         let header_chans = header_bits.div_ceil(AvgSum::HEADER_BITS as usize)
@@ -380,10 +380,10 @@ fn test_less_sign_params() {
     assert!(matches!(LessSign::new(5, true), Err(Error::InvalidBits(5))));
     for (bits, gray) in [(1, false), (4, true), (3, true)] {
         let m = LessSign::new(bits, gray).unwrap();
-        assert_eq!(LessSign::from_params(&m.to_params()).unwrap(), m);
+        assert_eq!(LessSign::from_params(&m.to_params().unwrap()).unwrap(), m);
     }
-    let mut params = LessSign::new(2, false).unwrap().to_params();
-    params[3] = 1;
+    let mut params = LessSign::new(2, false).unwrap().to_params().unwrap();
+    params.push(1);
     assert!(matches!(LessSign::from_params(&params), Err(Error::InvalidHeader(_))));
 
     let res = HideSession::new(
@@ -402,10 +402,10 @@ fn test_delta_params() {
     assert!(matches!(Delta::new(5), Err(Error::InvalidBits(5))));
     for bits in 1..=MAX_BIT_PER_CHAN {
         let m = Delta::new(bits).unwrap();
-        assert_eq!(Delta::from_params(&m.to_params()).unwrap(), m);
+        assert_eq!(Delta::from_params(&m.to_params().unwrap()).unwrap(), m);
     }
-    let mut params = Delta::new(2).unwrap().to_params();
-    params[1] = 1;
+    let mut params = Delta::new(2).unwrap().to_params().unwrap();
+    params.push(1);
     assert!(matches!(Delta::from_params(&params), Err(Error::InvalidHeader(_))));
 }
 
@@ -467,10 +467,10 @@ fn test_avg_sum_params() {
     }
     for (bits, chunk_size) in [(1, 1), (6, 64), (3, 5)] {
         let m = AvgSum::new(bits, chunk_size).unwrap();
-        assert_eq!(AvgSum::from_params(&m.to_params()).unwrap(), m);
+        assert_eq!(AvgSum::from_params(&m.to_params().unwrap()).unwrap(), m);
     }
-    let mut params = AvgSum::new(2, 4).unwrap().to_params();
-    params[2] = 1;
+    let mut params = AvgSum::new(2, 4).unwrap().to_params().unwrap();
+    params.push(1);
     assert!(matches!(AvgSum::from_params(&params), Err(Error::InvalidHeader(_))));
 }
 

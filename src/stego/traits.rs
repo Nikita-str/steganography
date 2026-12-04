@@ -1,7 +1,8 @@
 use std::ops::ControlFlow;
 
-use crate::Result;
+use crate::header::{HeaderReader, HeaderWriter};
 use crate::payload::{PayloadDst, PayloadSrc};
+use crate::{Error, Result};
 
 /// Position in the slot sequence of one carrier (channels, char chunks, fields, ...).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -113,22 +114,50 @@ impl<R: Revealer + ?Sized> Revealer for &R {
     }
 }
 
-pub const METHOD_PARAMS_LEN: usize = 7;
-pub type ParamBytes = [u8; METHOD_PARAMS_LEN];
+/// Encoded method params (a few bytes usually: no allocation).
+pub type ParamBytes = smallvec::SmallVec<[u8; 16]>;
 
-/// Method params stored in a header (e.g. `bits`, `chunk_size`).
+/// Method params stored in a header (e.g. `bits`, `chunk_size`), variable size.
 pub trait MethodParams: Sized {
-    fn to_params(&self) -> ParamBytes;
-    fn from_params(params: &ParamBytes) -> Result<Self>;
+    fn write_params(&self, w: &mut HeaderWriter) -> Result<()>;
+    fn read_params(r: &mut HeaderReader) -> Result<Self>;
 
     /// The data method from the header params; `self` is the header method, so a method with
     /// params outside the header (the S3 schema) takes them from it.
-    fn with_params(&self, params: &ParamBytes) -> Result<Self> {
-        Self::from_params(params)
+    fn read_params_with(&self, r: &mut HeaderReader) -> Result<Self> {
+        Self::read_params(r)
     }
 
     /// Segments in one carrier need the same slot unit (e.g. LessSign: channel vs gray pixel).
     fn same_slot_unit(&self, _other: &Self) -> bool {
         true
     }
+
+    fn to_params(&self) -> Result<ParamBytes> {
+        let mut w = HeaderWriter::new();
+        self.write_params(&mut w)?;
+        Ok(ParamBytes::from_slice(w.as_bytes()))
+    }
+
+    /// `read_params` over the whole `params`.
+    fn from_params(params: &[u8]) -> Result<Self> {
+        read_all(params, Self::read_params)
+    }
+
+    /// `read_params_with` over the whole `params`.
+    fn with_params(&self, params: &[u8]) -> Result<Self> {
+        read_all(params, |r| self.read_params_with(r))
+    }
+}
+
+fn read_all<T>(
+    params: &[u8],
+    read: impl FnOnce(&mut HeaderReader) -> Result<T>,
+) -> Result<T> {
+    let mut r = HeaderReader::new(params);
+    let out = read(&mut r)?;
+    if r.pos() != params.len() {
+        return Err(Error::InvalidHeader("trailing method params"))
+    }
+    Ok(out)
 }

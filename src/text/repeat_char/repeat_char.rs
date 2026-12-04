@@ -8,9 +8,10 @@ use std::marker::PhantomData;
 use std::ops::ControlFlow;
 use std::str::Chars;
 
+use crate::header::{HeaderReader, HeaderWriter};
 use crate::payload::{Filler, PayloadDst, PayloadSrc, RandPool};
 use crate::prelude::*;
-use crate::stego::{Cursor, HideReport, Hider, MethodParams, ParamBytes, Revealer};
+use crate::stego::{Cursor, HideReport, Hider, MethodParams, Revealer};
 
 use super::typo::{RepeatConstTypo, RepeatTypo};
 
@@ -249,17 +250,14 @@ impl<T, W: ?Sized> Revealer for RepeatChar<T, W> {
 
 /// The slot is `bit_freq` chars, so all segments of a carrier need the same `bit_freq`.
 impl<T: Default, W: ?Sized> MethodParams for RepeatChar<T, W> {
-    fn to_params(&self) -> ParamBytes {
-        let mut params = ParamBytes::default();
-        params[..2].copy_from_slice(&self.bit_freq.to_le_bytes());
-        params
+    fn write_params(&self, w: &mut HeaderWriter) -> Result<()> {
+        w.varint(self.bit_freq as u64)
     }
 
-    fn from_params(params: &ParamBytes) -> Result<Self> {
-        if params[2..].iter().any(|b| *b != 0) {
-            return Err(Error::InvalidHeader("unused RepeatChar params are not zero"))
-        }
-        Self::new(u16::from_le_bytes([params[0], params[1]]), T::default())
+    fn read_params(r: &mut HeaderReader) -> Result<Self> {
+        let bit_freq = u16::try_from(r.varint()?)
+            .map_err(|_| Error::InvalidHeader("RepeatChar bit frequency is too big"))?;
+        Self::new(bit_freq, T::default())
     }
 
     fn same_slot_unit(&self, other: &Self) -> bool {

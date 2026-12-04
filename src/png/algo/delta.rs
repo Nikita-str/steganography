@@ -2,9 +2,10 @@ use std::ops::ControlFlow;
 
 use image::RgbImage;
 
+use crate::header::{HeaderReader, HeaderWriter};
 use crate::payload::{PayloadDst, PayloadSrc, RandPool, low_mask};
 use crate::prelude::*;
-use crate::stego::{Cursor, HideReport, Hider, MethodParams, ParamBytes, Revealer};
+use crate::stego::{Cursor, HideReport, Hider, MethodParams, Revealer};
 
 /// A channel changes by `±d` (`d` = `bits` payload bits) in a random direction (forced near
 /// `0` / `255`); reveal by `|cover - stego|`.
@@ -92,16 +93,12 @@ impl Revealer for Delta {
 }
 
 impl MethodParams for Delta {
-    fn to_params(&self) -> ParamBytes {
-        let mut params = ParamBytes::default();
-        params[0] = self.bits;
-        params
+    fn write_params(&self, w: &mut HeaderWriter) -> Result<()> {
+        w.u8(self.bits);
+        Ok(())
     }
 
-    fn from_params(params: &ParamBytes) -> Result<Self> {
-        if params[1..].iter().any(|b| *b != 0) {
-            return Err(Error::InvalidHeader("unused Delta params are not zero"))
-        }
-        Self::new(params[0])
+    fn read_params(r: &mut HeaderReader) -> Result<Self> {
+        Self::new(r.u8()?)
     }
 }

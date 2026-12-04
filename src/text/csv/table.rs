@@ -4,9 +4,10 @@ use std::io::{BufRead, Read, Write};
 use std::ops::ControlFlow;
 
 use super::{CsvHeaderReader, CsvHeaderWriter, CsvSepInfo};
+use crate::header::{HeaderReader, HeaderWriter};
 use crate::payload::{Filler, PayloadDst, PayloadSrc};
 use crate::prelude::*;
-use crate::stego::{Cursor, HideReport, Hider, MethodParams, ParamBytes, Revealer};
+use crate::stego::{Cursor, HideReport, Hider, MethodParams, Revealer};
 use crate::text::s3::{
     FillerRng, S3DigitDst, S3DigitSrc, S3Reader, S3WriterInfo, S3WriterRand,
 };
@@ -330,20 +331,17 @@ impl<W> Revealer for S3Csv<W> {
 /// The schema does not fit the params: the data method is the header one (`with_params`), so
 /// both segments must be the same `S3Csv`.
 impl<W> MethodParams for &S3Csv<W> {
-    fn to_params(&self) -> ParamBytes {
-        ParamBytes::default()
+    fn write_params(&self, _: &mut HeaderWriter) -> Result<()> {
+        Ok(())
     }
 
-    fn from_params(_: &ParamBytes) -> Result<Self> {
+    fn read_params(_: &mut HeaderReader) -> Result<Self> {
         Err(Error::InvalidS3Schema(
             "the params do not hold the schema, use `with_params`",
         ))
     }
 
-    fn with_params(&self, params: &ParamBytes) -> Result<Self> {
-        if params.iter().any(|b| *b != 0) {
-            return Err(Error::InvalidHeader("unused S3Csv params are not zero"))
-        }
+    fn read_params_with(&self, _: &mut HeaderReader) -> Result<Self> {
         Ok(*self)
     }
 

@@ -42,11 +42,14 @@ fn class(size: usize) -> (u32, u64) {
     ((size as u32).min(4), (1 << ones) - 1)
 }
 
-pub fn write(v: u64, out: &mut Vec<u8>) -> Result<()> {
+/// Writes `v` to the start of `out`.
+/// # Return
+/// The encoded size.
+pub fn write(v: u64, out: &mut [u8; MAX_SIZE]) -> Result<usize> {
     let n = size(v).ok_or(Error::InvalidHeader("varint value is too big"))?;
     let (shift, prefix) = class(n);
-    out.extend_from_slice(&((v << shift) | prefix).to_le_bytes()[..n]);
-    Ok(())
+    *out = ((v << shift) | prefix).to_le_bytes();
+    Ok(n)
 }
 
 /// `bytes.len() == size_by_first(bytes[0])`.

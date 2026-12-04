@@ -3,9 +3,10 @@ use std::ops::ControlFlow;
 
 use image::RgbImage;
 
+use crate::header::{HeaderReader, HeaderWriter};
 use crate::payload::{PayloadDst, PayloadSrc, RandPool};
 use crate::prelude::*;
-use crate::stego::{Cursor, HideReport, Hider, MethodParams, ParamBytes, Revealer};
+use crate::stego::{Cursor, HideReport, Hider, MethodParams, Revealer};
 
 /// The sum of `chunk_size` channels `% 2^bits` = `bits` payload bits.
 /// Hide takes the smaller shift (up or down, random on a tie) and spreads it by `±1` over the
@@ -164,17 +165,13 @@ impl Revealer for AvgSum {
 }
 
 impl MethodParams for AvgSum {
-    fn to_params(&self) -> ParamBytes {
-        let mut params = ParamBytes::default();
-        params[0] = self.bits;
-        params[1] = self.chunk_size;
-        params
+    fn write_params(&self, w: &mut HeaderWriter) -> Result<()> {
+        w.bytes(&[self.bits, self.chunk_size]);
+        Ok(())
     }
 
-    fn from_params(params: &ParamBytes) -> Result<Self> {
-        if params[2..].iter().any(|b| *b != 0) {
-            return Err(Error::InvalidHeader("unused AvgSum params are not zero"))
-        }
-        Self::new(params[0], params[1])
+    fn read_params(r: &mut HeaderReader) -> Result<Self> {
+        let [bits, chunk_size] = r.array()?;
+        Self::new(bits, chunk_size)
     }
 }

@@ -3,7 +3,7 @@ use std::ops::ControlFlow;
 use rand::{Rng, RngExt};
 
 use super::*;
-use crate::header::{Header, HeaderData, MainHeader};
+use crate::header::{Header, HeaderData, HeaderReader, HeaderWriter, MainHeader};
 use crate::keystream::{DATA_STREAM, Keystream, KeystreamRegistry, Seed, random_seed};
 use crate::payload::{Filler, PayloadDst, PayloadSrc, StreamFiller, ZeroFiller};
 use crate::{Error, MsgType, Result};
@@ -85,14 +85,13 @@ impl Revealer for ToyLsb {
 }
 
 impl MethodParams for ToyLsb {
-    fn to_params(&self) -> ParamBytes {
-        let mut params = ParamBytes::default();
-        params[0] = self.bits;
-        params
+    fn write_params(&self, w: &mut HeaderWriter) -> Result<()> {
+        w.u8(self.bits);
+        Ok(())
     }
 
-    fn from_params(params: &ParamBytes) -> Result<Self> {
-        match params[0] {
+    fn read_params(r: &mut HeaderReader) -> Result<Self> {
+        match r.u8()? {
             bits @ 1..=8 => Ok(Self { bits }),
             _ => Err(Error::InvalidHeader("toy bits")),
         }
@@ -106,7 +105,7 @@ fn header_slots(len: usize) -> usize {
     let data = HeaderData {
         len_bits: len as u64 * 8,
         ty: Some(MsgType::File),
-        params: ParamBytes::default(),
+        params: HEADER_METHOD.to_params().unwrap(),
     };
     MainHeader.to_bytes(&data).unwrap().len() * 8
 }
@@ -283,7 +282,7 @@ fn test_session_header_does_not_fit() {
     let mut carriers = vec![vec![0; header_slots(1) - 1], vec![0; 1000]];
     let res = hide_all(b"x", 4, &mut carriers, &mut ZeroFiller, None);
     assert!(matches!(res, Err(Error::HeaderDoesNotFit)));
-    let short = [vec![0; 8 * 4]];
+    let short = [vec![0; 8 * 2]];
     assert!(matches!(reveal_all(&short, None), Err(Error::UnreadedHeader)));
 }
 

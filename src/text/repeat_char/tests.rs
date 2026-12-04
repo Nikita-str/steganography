@@ -1,7 +1,7 @@
 use rand::{Rng, RngExt};
 
 use super::*;
-use crate::header::{Header, MainHeader};
+use crate::header::{Header, HeaderWriter, MainHeader};
 use crate::keystream::{DATA_STREAM, KeystreamRegistry, random_seed};
 use crate::payload::{PayloadDst, PayloadSrc, StreamFiller};
 use crate::prelude::*;
@@ -192,14 +192,18 @@ fn test_repeat_char_incomplete_byte() -> Result<()> {
 fn test_repeat_char_params() -> Result<()> {
     for bit_freq in [MIN_BIT_FREQ, 300, u16::MAX] {
         let rc = Rc::new(bit_freq, RepeatConstTypo::default())?;
-        assert_eq!(Rc::from_params(&rc.to_params())?, rc);
+        assert_eq!(Rc::from_params(&rc.to_params()?)?, rc);
     }
-    let mut params = Rc::new(5, typo())?.to_params();
-    params[3] = 1;
+    let mut params = Rc::new(5, typo())?.to_params()?;
+    params.push(1);
     assert!(matches!(
         RepeatChar::<RepeatConstTypo>::from_params(&params),
         Err(Error::InvalidHeader(_))
     ));
+    let mut w = HeaderWriter::new();
+    w.varint(u16::MAX as u64 + 1)?;
+    assert!(matches!(Rc::from_params(w.as_bytes()), Err(Error::InvalidHeader(_))));
+    assert!(matches!(Rc::from_params(&[]), Err(Error::InvalidHeader(_))));
     Ok(())
 }
 

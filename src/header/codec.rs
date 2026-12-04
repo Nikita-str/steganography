@@ -1,10 +1,13 @@
 use crate::header::varint;
 use crate::{Error, Result};
 
+/// An encoded header (usually fits inline: no allocation).
+pub type HeaderBytes = smallvec::SmallVec<[u8; 32]>;
+
 #[derive(Debug, Default)]
 pub struct HeaderWriter {
     /// A buffer: the header size depends on the data.
-    bytes: Vec<u8>,
+    bytes: HeaderBytes,
 }
 
 impl HeaderWriter {
@@ -21,7 +24,10 @@ impl HeaderWriter {
     }
 
     pub fn varint(&mut self, v: u64) -> Result<()> {
-        varint::write(v, &mut self.bytes)
+        let mut buf = [0; varint::MAX_SIZE];
+        let n = varint::write(v, &mut buf)?;
+        self.bytes(&buf[..n]);
+        Ok(())
     }
 
     pub fn len(&self) -> usize {
@@ -32,7 +38,11 @@ impl HeaderWriter {
         self.bytes.is_empty()
     }
 
-    pub fn into_bytes(self) -> Vec<u8> {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn into_bytes(self) -> HeaderBytes {
         self.bytes
     }
 }

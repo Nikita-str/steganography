@@ -1,6 +1,6 @@
 use std::ops::ControlFlow;
 
-use crate::header::{Header, HeaderData, HeaderSink};
+use crate::header::{Header, HeaderBytes, HeaderData, HeaderSink};
 use crate::payload::{Filler, GrowSink, PayloadDst, PayloadSrc};
 use crate::stego::{Cursor, Hider, MethodParams, Revealer};
 use crate::{Error, MsgType, Result};
@@ -17,8 +17,8 @@ fn len_bits(len: u64) -> Result<u64> {
 pub struct HideSession<H> {
     header_method: H,
     method: H,
-    /// The encoded header until it is written. A buffer: the header size depends on the data.
-    header: Option<Vec<u8>>,
+    /// The encoded header until it is written.
+    header: Option<HeaderBytes>,
     len_bits: u64,
 }
 
@@ -35,7 +35,7 @@ impl<H: Hider + MethodParams> HideSession<H> {
             return Err(Error::SlotUnitMismatch)
         }
         let len_bits = len_bits(len)?;
-        let data = HeaderData { len_bits, ty: ty.into(), params: method.to_params() };
+        let data = HeaderData { len_bits, ty: ty.into(), params: method.to_params()? };
         let bytes = header.to_bytes(&data)?;
         Ok(Self { header_method, method, header: Some(bytes), len_bits })
     }

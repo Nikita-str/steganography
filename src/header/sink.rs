@@ -1,14 +1,14 @@
 use std::io::{self, Write};
 
 use crate::Error;
-use crate::header::{Decoded, Header, HeaderData};
+use crate::header::{Decoded, Header, HeaderBytes, HeaderData};
 use crate::payload::GrowSink;
 
 /// Collects a header on reveal and tells `PayloadDst` how many bits are still needed.
 pub(crate) struct HeaderSink<'h> {
     header: &'h dyn Header,
-    /// A buffer: the header size is known only while it is read.
-    bytes: Vec<u8>,
+    /// The header size is known only while it is read.
+    bytes: HeaderBytes,
     pub data: Option<HeaderData>,
     /// The error behind the `io::Error` of `more`.
     pub err: Option<Error>,
@@ -16,8 +16,7 @@ pub(crate) struct HeaderSink<'h> {
 
 impl<'h> HeaderSink<'h> {
     pub fn new(header: &'h dyn Header) -> Self {
-        let bytes = Vec::with_capacity(header.max_size());
-        Self { header, bytes, data: None, err: None }
+        Self { header, bytes: HeaderBytes::new(), data: None, err: None }
     }
 }
 

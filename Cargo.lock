@@ -1077,6 +1077,7 @@ dependencies = [
  "clap",
  "image",
  "rand 0.10.4",
+ "smallvec",
  "thiserror 2.0.12",
 ]
 

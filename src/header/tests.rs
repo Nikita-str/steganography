@@ -5,9 +5,9 @@ use crate::stego::ParamBytes;
 use crate::{Error, MsgType, Result};
 
 fn varint_bytes(v: u64) -> Result<Vec<u8>> {
-    let mut out = vec![];
-    varint::write(v, &mut out)?;
-    Ok(out)
+    let mut buf = [0; varint::MAX_SIZE];
+    let n = varint::write(v, &mut buf)?;
+    Ok(buf[..n].to_vec())
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn test_reader_need() {
 }
 
 fn data(len_bits: u64, ty: Option<MsgType>) -> HeaderData {
-    HeaderData { len_bits, ty, params: [1, 2, 3, 4, 5, 6, 7] }
+    HeaderData { len_bits, ty, params: ParamBytes::from_slice(&[1, 2, 3]) }
 }
 
 /// Every proper prefix asks for more (and only up to the real size), the whole one decodes.
@@ -101,9 +101,16 @@ fn test_main_header_roundtrip() {
         }
     }
     let size = |d| MainHeader.to_bytes(&d).unwrap().len();
-    assert_eq!(size(data(0, None)), 9);
-    assert_eq!(size(data(0x80, Some(MsgType::File))), 11);
-    assert_eq!(size(data(varint::MAX, Some(MsgType::File))), MainHeader.max_size());
+    assert_eq!(size(data(0, None)), 6);
+    assert_eq!(size(data(0x80, Some(MsgType::File))), 8);
+    let mut d = data(varint::MAX, Some(MsgType::File));
+    for len in [0, 127, 128, MainHeader::MAX_PARAMS_LEN] {
+        d.params = (0..len).map(|i| i as u8).collect();
+        check_prefixes(&MainHeader, &d);
+    }
+    assert_eq!(size(d.clone()), MainHeader.max_size());
+    d.params.push(0);
+    assert!(MainHeader.to_bytes(&d).is_err());
 }
 
 #[test]
@@ -123,6 +130,7 @@ fn test_main_header_invalid() {
 
 /// A user header with a variable part: `pad: varint`, `pad` bytes, then the main header.
 struct Padded {
+    pad: usize,
     max_pad: usize,
 }
 impl Header for Padded {
@@ -131,9 +139,8 @@ impl Header for Padded {
     }
 
     fn encode(&self, data: &HeaderData, w: &mut HeaderWriter) -> Result<()> {
-        let pad = data.params[0] as usize;
-        w.varint(pad as u64)?;
-        w.bytes(&vec![0xAB; pad]);
+        w.varint(self.pad as u64)?;
+        w.bytes(&vec![0xAB; self.pad]);
         MainHeader.encode(data, w)
     }
 
@@ -146,17 +153,15 @@ impl Header for Padded {
 
 #[test]
 fn test_user_header() {
-    let header = Padded { max_pad: 200 };
+    let d = data(77 * 8, Some(MsgType::File));
     for pad in [0, 1, 127, 128, 200] {
-        let mut d = data(77 * 8, Some(MsgType::File));
-        d.params = ParamBytes::default();
-        d.params[0] = pad;
-        check_prefixes(&header, &d);
+        check_prefixes(&Padded { pad, max_pad: 200 }, &d);
     }
-    let small = Padded { max_pad: 10 };
-    let mut d = data(8, None);
-    d.params[0] = 100;
+    let pad = 2 * MainHeader.max_size();
+    let big = Padded { pad, max_pad: pad };
+    let small = Padded { pad, max_pad: 10 };
     assert!(small.to_bytes(&d).is_err());
-    let bytes = header.to_bytes(&d).unwrap();
+    let bytes = big.to_bytes(&d).unwrap();
     assert!(matches!(small.decode_prefix(&bytes[..2]), Err(Error::InvalidHeader(_))));
+    assert!(matches!(big.decode_prefix(&bytes[..2]), Ok(Decoded::Need(_))));
 }

@@ -17,6 +17,7 @@ rand = "0.10.4"
 chacha20 = { version = "0.10.2", default-features = false, features = ["rng"] }
 bitvec = "1.1.1"
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
+smallvec = "1.15.0"
 
 [features]
 # Argon2 lanes in threads (rayon): less wall time, the output is the same.

@@ -2,9 +2,10 @@ use std::ops::ControlFlow;
 
 use image::RgbImage;
 
+use crate::header::{HeaderReader, HeaderWriter};
 use crate::payload::{PayloadDst, PayloadSrc, low_mask};
 use crate::prelude::*;
-use crate::stego::{Cursor, HideReport, Hider, MethodParams, ParamBytes, Revealer};
+use crate::stego::{Cursor, HideReport, Hider, MethodParams, Revealer};
 
 /// LSB replacement: a slot is a channel, or a pixel in the gray mode (the pixel becomes gray).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,17 +176,14 @@ impl Revealer for LessSign {
 }
 
 impl MethodParams for LessSign {
-    fn to_params(&self) -> ParamBytes {
-        let mut params = ParamBytes::default();
-        params[0] = self.bits | ((self.gray as u8) << 7);
-        params
+    fn write_params(&self, w: &mut HeaderWriter) -> Result<()> {
+        w.u8(self.bits | ((self.gray as u8) << 7));
+        Ok(())
     }
 
-    fn from_params(params: &ParamBytes) -> Result<Self> {
-        if params[1..].iter().any(|b| *b != 0) {
-            return Err(Error::InvalidHeader("unused LessSign params are not zero"))
-        }
-        Self::new(params[0] & 0x7F, params[0] >> 7 != 0)
+    fn read_params(r: &mut HeaderReader) -> Result<Self> {
+        let b = r.u8()?;
+        Self::new(b & 0x7F, b >> 7 != 0)
     }
 
     fn same_slot_unit(&self, other: &Self) -> bool {

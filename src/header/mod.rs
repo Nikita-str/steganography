@@ -15,7 +15,7 @@ pub mod varint;
 #[cfg(test)]
 mod tests;
 
-pub use codec::{HeaderReader, HeaderWriter};
+pub use codec::{HeaderBytes, HeaderReader, HeaderWriter};
 pub use header::{Decoded, Header, HeaderData};
 pub use main_header::MainHeader;
 pub(crate) use sink::HeaderSink;

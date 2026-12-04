@@ -1,4 +1,4 @@
-use crate::header::{HeaderReader, HeaderWriter};
+use crate::header::{HeaderBytes, HeaderReader, HeaderWriter};
 use crate::stego::ParamBytes;
 use crate::{Error, MsgType, Result};
 
@@ -28,7 +28,7 @@ pub trait Header {
     /// Reads only through `r`.
     fn decode(&self, r: &mut HeaderReader) -> Result<HeaderData>;
 
-    fn to_bytes(&self, data: &HeaderData) -> Result<Vec<u8>> {
+    fn to_bytes(&self, data: &HeaderData) -> Result<HeaderBytes> {
         let mut w = HeaderWriter::new();
         self.encode(data, &mut w)?;
         if w.len() > self.max_size() {
